@@ -27,3 +27,27 @@ Rerun after model process restart, prompt/taxonomy/config change or cache evicti
 Evidence input/event files contain only a neutral synthetic control, not customer telemetry. The result records the system prompt SHA256, logical call count and total preflight duration; a result exists only after the preflight completed. Retain first attempts and failures. No source/policy/timeouts are changed based on whether a trial passes.
 
 A valid neutral response does not predict permitted target selection. In one recorded2017c3c trial, preflight passed but the first subsequent incident repeatedly invented a log-index target, received scope denials, executed zero backend tools and abstained. The first request messages matched an earlier successful development run, so operational repeatability remains unqualified. Later prompt guidance exposes exact allowed_targets and denied_requests and asks the model to correct or abstain; the broker remains the authority and records denials. This is guidance, not a guarantee of model compliance. Retain both the failed trial and any later tuned result; do not call a same-case retry independent accuracy.
+
+## Operator-only query qualification
+
+`node_modules/.bin/tsx scripts/sentinel-query-qualification.ts --help` describes a separate synthetic application-quota qualification. It reuses the production gateway, worker, SQL stores and MCP connector over disposable loopback services. It does not enable a production handler or change the default prompt, parser, ledger, verifier, retry or authorization controls.
+
+Prerequisites: clean committed source, Node 22, an already installed licensed local model with a frozen sampling profile and pinned weight receipt, and an existing disposable MySQL server. Independently verify the installed weight SHA256, native runtime/version, hardware and licence before invoking; a receipt alone does not authenticate loaded weights. The caller owns native service startup and shutdown. Do not use a managed or production database.
+
+```sh
+LOCAL_LLM_API_URL=http://127.0.0.1:8897/v1 \
+LOCAL_LLM_MODEL=Qwen3.5-4B-Q4_K_M \
+TEST_DATABASE_URL=mysql://root@127.0.0.1:13306 \
+node_modules/.bin/tsx scripts/sentinel-query-qualification.ts \
+  --evidence-dir /absolute/path/NEW_QUERY_TRIAL \
+  --profile /absolute/path/FROZEN_PROFILE.json \
+  --weight-receipt /absolute/path/PINNED_WEIGHT_RECEIPT.json
+```
+
+The profile must specify model, temperature, top_p, top_k, min_p, presence_penalty, frequency_penalty, repeat_penalty and seed matching native `/props`. This command makes no model downloads or paid-provider calls. It exclusively creates a new evidence directory, applies the checked-out migration journal to one newly owned random schema and drops that schema on exit. This is not validation of a canonical upgrade history or the separately owned migration collision. Cleanup failures are explicit; inspect cleanup receipts and stop only caller-owned processes.
+
+The fixture makes an actual synthetic upload rejected by a 16 KiB application quota, then emits healthy traffic. Default log reads return eight recent records; a literal `args.query` and bounded integer `args.window_min` can retrieve an older matching request. Metrics read actual synthetic file size, quota configuration and host free space. Application quota and host disk exhaustion must not be conflated. There is no write/remediation connector. Setup observations are retained for review and excluded from initial model input.
+
+A bounded request-specific schema exposes optional query arguments only for the selected read tool, including after its default read is cached. It is a format aid, not a semantic, citation-provenance or quarantine validator. Existing parser, broker, tenant scope, duplicate cache, ledger and verifier remain authoritative. Exact duplicate parameterized requests remain denied by policy; the schema itself does not enumerate every forbidden argument combination.
+
+One unchanged two-request readiness sequence precedes one first-attempt incident (at most eight model calls, three tool calls, one format retry and 300 seconds). Failure stops without a warm retry. Ledger feedback remains off by default. Preserve raw replies, failures, tool arguments, SQL rows, trace, cleanup and source/config hashes. A generated development fixture is not a sealed benchmark or independent accuracy result. No model promotion or production readiness follows from success.
