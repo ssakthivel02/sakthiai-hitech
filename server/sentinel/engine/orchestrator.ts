@@ -62,7 +62,10 @@ export async function investigateAsync(c: CaseDoc, o: AsyncRunOptions): Promise<
       let tool: ToolAction | null = a.kind === "TOOL" ? a : null;
       if (a.kind === "DECIDE") {
         let d: Decision;
-        try { d = await guarded(o.policy.next(a.view, ac.signal), ac.signal, o.policyTimeoutMs); }
+        try { d = await guarded(o.policy.next(a.view, ac.signal, o.strictLedger ? decision => {
+          if (inv.step !== a.step || inv.phase !== "AWAIT_DECISION" || inv.done) throw new Error("LEDGER_AUDIT_EXPIRED");
+          return inv.previewLedgerDecision(decision);
+        } : undefined), ac.signal, o.policyTimeoutMs); }
         catch (e) {
           if (token.cancelled || ac.signal.aborted || (e instanceof Interrupted && e.kind === "ABORT")) inv.cancelInFlight("policy");
           else {

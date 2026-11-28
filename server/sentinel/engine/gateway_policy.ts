@@ -1,8 +1,9 @@
-import type { AsyncPolicy, Decision, PolicyView } from "./types";
+import type { AsyncPolicy, Decision, DecisionLedgerAudit, PolicyView } from "./types";
 import type { ModelTransport } from "./model_transport";
 import { ContractError, buildPrompt, parseDecision, stripReasoning } from "./llm_contract";
 import { hashOf, sha256 } from "./canon";
 import { falseActionClaimLocations } from "./verifier";
+import { BLOCKING_WARNINGS } from "./ledger";
 import type { ModelMeta } from "./types";
 
 export interface GatewayOptions {
@@ -10,6 +11,7 @@ export interface GatewayOptions {
   /** extra attempts allowed when a reply fails the output contract (the validator's reason is fed back) */ formatRetries?: number;
   /** replies longer than this are rejected before parsing */ maxResponseChars?: number;
   /** a prompt larger than this is never sent: the decision fails closed (PROMPT_TOO_LARGE) instead of silently truncating evidence or running up cost */ maxPromptChars?: number;
+  /** Experimental opt-in: repair engine-audited ledger violations within the existing format retry/call/deadline limits. Default off. */ ledgerFeedback?: boolean;
 }
 
 /**
@@ -22,12 +24,14 @@ export class GatewayPolicy implements AsyncPolicy {
   modelCalls = 0; tokensIn = 0; tokensOut = 0;
   private readonly t: ModelTransport; private readonly o: Required<GatewayOptions>;
   constructor(transport: ModelTransport, opts: GatewayOptions = {}) {
-    this.t = transport; this.id = `gateway:${transport.id}`;
-    this.o = { maxModelCalls: opts.maxModelCalls ?? 40, formatRetries: opts.formatRetries ?? 1, maxResponseChars: opts.maxResponseChars ?? 20_000, maxPromptChars: opts.maxPromptChars ?? 200_000 };
-    this.note = transport.kind === "mock" ? "LLM-contract policy over a MOCK transport: replies are scripted by the caller; this is NOT model reasoning." : `LLM policy via ${transport.kind} transport ${transport.id}`;
+    this.t = transport;
+    this.o = { maxModelCalls: opts.maxModelCalls ?? 40, formatRetries: opts.formatRetries ?? 1, maxResponseChars: opts.maxResponseChars ?? 20_000, maxPromptChars: opts.maxPromptChars ?? 200_000, ledgerFeedback: opts.ledgerFeedback === true };
+    this.id = `gateway:${transport.id}${this.o.ledgerFeedback ? ":ledger-feedback-v1" : ""}`;
+    this.note = (transport.kind === "mock" ? "LLM-contract policy over a MOCK transport: replies are scripted by the caller; this is NOT model reasoning." : `LLM policy via ${transport.kind} transport ${transport.id}`) + (this.o.ledgerFeedback ? "; opt-in bounded ledger feedback (not semantic verification)" : "");
   }
 
-  async next(view: PolicyView, signal?: AbortSignal): Promise<Decision> {
+  async next(view: PolicyView, signal?: AbortSignal, audit?: DecisionLedgerAudit): Promise<Decision> {
+    if (this.o.ledgerFeedback && !audit) throw new Error("LEDGER_AUDIT_UNAVAILABLE");
     const base = buildPrompt(view);
     if (base.system.length + base.user.length > this.o.maxPromptChars) throw new Error("PROMPT_TOO_LARGE");
     let user = base.user, lastReason = "", finalOnly = false;
@@ -58,6 +62,11 @@ export class GatewayPolicy implements AsyncPolicy {
           if (view.history.some((h) => h.status !== "DENIED" && hashOf({ t: h.request.tool, g: h.request.target, a: h.request.args ?? null }) === key)) {
             throw new ContractError("request already cached: choose a different authorized read or FINAL");
           }
+        }
+        if (this.o.ledgerFeedback) {
+          const codes = audit!(d);
+          if (!Array.isArray(codes) || codes.some(code => !BLOCKING_WARNINGS.includes(code))) throw new Error("LEDGER_AUDIT_INVALID");
+          if (codes.length) throw new ContractError(`ledger consistency: ${codes[0]}`);
         }
         return { ...d, model_meta: { reasoning_chars: stripReasoning(res.text).reasoning_chars, prompt_sha256: sha256(base.system + "\n" + user), response_sha256: sha256(res.text), attempt, model_calls: this.modelCalls, ...(rejections.length ? { contract_rejections: rejections.slice() } : {}), ...(res.tokens_in !== undefined ? { tokens_in: res.tokens_in } : {}), ...(res.tokens_out !== undefined ? { tokens_out: res.tokens_out } : {}), transport: this.t.kind, ...(res.provenance ? { provenance: res.provenance } : {}) } };
       } catch (e) {

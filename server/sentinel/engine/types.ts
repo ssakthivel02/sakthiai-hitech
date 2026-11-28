@@ -54,5 +54,8 @@ export interface PolicyView {
 }
 export interface Policy { id: string; kind: "deterministic_stub" | "llm"; next(view: PolicyView): Decision }
 
+/** Engine-owned, read-only preview. Returns blocking ledger codes, never diagnostic truth. */
+export type DecisionLedgerAudit = (decision: Decision) => readonly string[];
+
 /** Policy whose decision may be asynchronous (model call). Same trust level as Policy: untrusted. */
-export interface AsyncPolicy { id: string; kind: "deterministic_stub" | "llm"; /** shown in run_start, e.g. that the transport is a mock */ note?: string; next(view: PolicyView, signal?: AbortSignal): Decision | Promise<Decision> }
+export interface AsyncPolicy { id: string; kind: "deterministic_stub" | "llm"; /** shown in run_start, e.g. that the transport is a mock */ note?: string; next(view: PolicyView, signal?: AbortSignal, audit?: DecisionLedgerAudit): Decision | Promise<Decision> }

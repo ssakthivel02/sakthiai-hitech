@@ -122,7 +122,18 @@ export class Investigation {
     this.phase = "AWAIT_DECISION"; this.pending = null;
   }
 
-  /** Check the policy's reported ledger against the evidence the broker returned; write any revision into the trace. */
+  /** Pure preview of the same blocking ledger rules; never mutates the trace, history, evidence or budgets. */
+  previewLedgerDecision(d: Decision): string[] {
+    // A proposed abstention remains a safe exit, even when prior claims are inconsistent.
+    if (!this.meta.strictLedger || (d.type === "FINAL" && d.final.outcome === "ABSTAIN")) return [];
+    const ledgers = this.hh.map(x => x.hypotheses), prev = [...ledgers].reverse().find(l => l.length > 0) ?? [];
+    const rev = reviseLedger({ step: this.step, history: ledgers, prev, next: d.hypotheses, evidence: this.broker.evidence, newRids: this.lastNew });
+    const warnings = [...this.ledgerWarnings, ...(rev?.warnings ?? []), ...(d.type === "FINAL" ? checkFinalAgainstLedger(d.final, [...ledgers, d.hypotheses]) : [])];
+    // Codes only: no untrusted labels, record text or notes enter correction feedback.
+    return [...new Set(warnings.filter(isBlocking).map(w => w.split(":")[0]!))];
+  }
+
+  /** The authoritative audit always runs, including when a policy ignores the preview. */
   private audit(next: Hypothesis[]): void {
     const ledgers = this.hh.map((x) => x.hypotheses), prev = [...ledgers].reverse().find((l) => l.length > 0) ?? [];
     const rev = reviseLedger({ step: this.step, history: ledgers, prev, next, evidence: this.broker.evidence, newRids: this.lastNew });

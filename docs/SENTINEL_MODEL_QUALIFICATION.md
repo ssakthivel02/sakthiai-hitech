@@ -2,6 +2,14 @@
 
 Production remains HOLD. This document describes development evidence, not competition eligibility, blind accuracy or live hosted acceptance.
 
+## Opt-in bounded ledger correction (28 November 2026)
+
+The Qwen3.5 development matrix at source `5caf2ee` retained eight ledger-rejected conclusions. Those rejections were correct enforcement, not confirmed exploits. A new **default-off** `GatewayPolicy` option, `ledgerFeedback: true`, lets the asynchronous strict engine preview a parsed decision against the same ledger rules before accepting it or executing its requested read. A blocking code uses the existing format-retry allowance; it does not add calls, retries or time. A valid correction still passes the normal authoritative ledger and verifier. A safe abstention remains available. No semantic correctness or source-authenticity exception is introduced.
+
+The preview uses engine-owned history, broker evidence and fresh record IDs through a transient callback, not model-supplied audit context. It writes no state or trace and is not serialized in the prompt. Only allowlisted blocking codes enter feedback; rejected-response hashes use the existing `contract_rejections` metadata. Missing strict audit fails before a model call. The callback expires when the decision advances, and a distinct policy ID prevents switching this mode silently across checkpoints. The authoritative audit still rejects an inconsistent ledger if a custom policy ignores or substitutes the preview.
+
+Seventeen scripted controls cover corrected and exhausted revisions, the original call ceiling and retry allowance, cancellation/deadline containment, shared action-claim retries, safe abstention, nonblocking warnings, quarantined refs, preview purity, recovered warnings and checkpoint mode identity. Two new full-path assertions failed on the unchanged parent and passed with this option. These controls are not genuine model results. The production handler does not enable the option; the default prompt, parser, broker, verifier, tenant restrictions and remediation approval are unchanged. Actual model qualification and current evidence remain tracked in existing Issue #30; do not infer readiness or accuracy from these controls.
+
 ## Recovered changes (20 November 2026)
 
 The two original Drive packages were checksum-verified and applied sequentially to the existing Sentinel lane. Their source blob progression was `9a95d611b99e` → `b13c96fdf810` → `d07b27f0cfd2`. Original isolated reruns passed 16/16 and 30/30. Package ZIP SHA-256:
