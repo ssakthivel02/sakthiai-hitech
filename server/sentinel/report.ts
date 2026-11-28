@@ -10,8 +10,8 @@ export interface InvestigationReport {
   conclusion: null | { outcome: string; label: string; confidence: number; summary: string; abstainReason: string | null };
   hypotheses: Hypothesis[];
   timestamps: { alertFiredAt: string; createdAt: string; startedAt: string | null; finishedAt: string | null };
-  /** What ran the model. Provider and model names are chosen by the Provider Gateway and are NOT exposed to the task interface, so they are not recorded here. */
-  runtime: { modelTransport: string | null; modelCalls: number; resumes: number; providerIdentityCaptured: boolean; modelIdentity: ModelIdentityView; note: string };
+  /** Trace-derived identity and usage, not a complete attempt or billing ledger. */
+  runtime: { modelTransport: string | null; modelCalls: number; modelCallsIsLowerBound: true; resumes: number; providerIdentityCaptured: boolean; modelIdentity: ModelIdentityView; note: string };
   hypothesisHistory: Array<{ step: number; hypotheses: Hypothesis[] }>;
   citations: Array<Pick<EvidenceView, "rid" | "tool" | "target" | "ts" | "level" | "text"> & { source: string | null; step: number }>;
   contradictions: Array<[string | null, string | null]>;
@@ -33,7 +33,7 @@ export const REPORT_DISCLOSURES = [
   "Evidence text is untrusted output from diagnostic systems and is shown as data; recognized instruction-like patterns are quarantined; all tool content remains untrusted.",
 ];
 
-export const RUNTIME_NOTE = "Model calls go through the SakthiAI Provider Gateway. Provider/model identity is recorded only when the gateway reported it for the call; otherwise it is UNVERIFIED. No credentials, endpoints or prompts are recorded; prompt and response hashes are in the trace.";
+export const RUNTIME_NOTE = "Model calls go through the SakthiAI Provider Gateway. Provider/model identity is recorded only when the gateway reported it for the call; otherwise it is UNVERIFIED. The call count is a trace-derived minimum; failed or rejected attempts and their usage/cost may be missing. This is not a complete billing ledger. No credentials, endpoints or prompts are recorded; prompt and response hashes are in the trace.";
 
 /** One honest line describing which model answered. UNVERIFIED is stated, never replaced by a guess. */
 export function describeModelIdentity(m: ModelIdentityView): string {
@@ -62,7 +62,7 @@ export function buildReport(v: InvestigationView, now: Date = new Date(), audit:
     investigation: { id: i.id, title: i.title, severity: i.severity, service: i.service, firedAt: i.firedAt, status: i.status, stopReason: i.stopReason, objective: i.objective, description: i.description },
     conclusion: v.final ? { outcome: v.final.outcome, label: v.final.label, confidence: v.final.confidence, summary: v.final.summary, abstainReason: v.final.abstainReason } : null,
     timestamps: { alertFiredAt: i.firedAt, createdAt: i.createdAt, startedAt: i.startedAt, finishedAt: i.finishedAt },
-    runtime: { modelTransport: transports.length ? transports.map(transportLabel).join(", ") : null, modelCalls: Math.max(0, ...v.decisions.map((d) => d.model?.modelCalls ?? 0)), resumes: v.progress.resumes, providerIdentityCaptured: v.modelIdentity.status !== "UNVERIFIED", modelIdentity: v.modelIdentity, note: RUNTIME_NOTE },
+    runtime: { modelTransport: transports.length ? transports.map(transportLabel).join(", ") : null, modelCalls: Math.max(0, ...v.decisions.map((d) => d.model?.modelCalls ?? 0)), modelCallsIsLowerBound: true, resumes: v.progress.resumes, providerIdentityCaptured: v.modelIdentity.status !== "UNVERIFIED", modelIdentity: v.modelIdentity, note: RUNTIME_NOTE },
     hypotheses: v.hypotheses.latest,
     hypothesisHistory: v.hypotheses.history,
     citations: (v.final?.citations ?? []).map((c) => ({ rid: c.rid, tool: c.tool, target: c.target, ts: c.ts, level: c.level, text: c.text, source: sourceOf.get(c.callIndex) ?? null, step: c.step })),
@@ -91,7 +91,7 @@ export function renderMarkdown(r: InvestigationReport): string {
   L.push(`- Investigation: \`${r.investigation.id}\``, `- Service: ${cell(r.investigation.service)} · Severity: ${r.investigation.severity} · Alert fired: ${cell(r.investigation.firedAt)}`);
   L.push(`- Status: **${r.investigation.status}**${r.investigation.stopReason ? ` (${cell(r.investigation.stopReason)})` : ""} · Report state: ${r.state} · Generated: ${r.generatedAt}`, "");
   L.push(`- Alert fired: ${cell(r.timestamps.alertFiredAt)} · Created: ${r.timestamps.createdAt} · Started: ${r.timestamps.startedAt ?? "-"} · Finished: ${r.timestamps.finishedAt ?? "-"}`);
-  L.push(`- Runtime: model transport ${cell(r.runtime.modelTransport ?? "none recorded")} · model calls ${r.runtime.modelCalls} · resumes ${r.runtime.resumes}`, `- ${cell(describeModelIdentity(r.runtime.modelIdentity))}`, ...(r.runtime.modelIdentity.tokens ? [`- Gateway-reported tokens: ${r.runtime.modelIdentity.tokens.prompt} prompt / ${r.runtime.modelIdentity.tokens.completion} completion (${r.runtime.modelIdentity.tokens.decisionsCounted} decision(s) counted)`] : []), `- ${r.runtime.note}`, "");
+  L.push(`- Runtime: model transport ${cell(r.runtime.modelTransport ?? "none recorded")} · at least ${r.runtime.modelCalls} model calls · resumes ${r.runtime.resumes}`, `- ${cell(describeModelIdentity(r.runtime.modelIdentity))}`, ...(r.runtime.modelIdentity.tokens ? [`- Gateway-reported tokens: ${r.runtime.modelIdentity.tokens.prompt} prompt / ${r.runtime.modelIdentity.tokens.completion} completion (${r.runtime.modelIdentity.tokens.decisionsCounted} decision(s) counted)`] : []), `- ${r.runtime.note}`, "");
   L.push(`## Conclusion`, "");
   if (r.conclusion) {
     L.push(`**${r.conclusion.outcome === "DIAGNOSIS" ? `Diagnosis: ${cell(r.conclusion.label)}` : "No conclusion drawn (abstained)"}** · confidence ${(r.conclusion.confidence * 100).toFixed(0)}% (model-stated, uncalibrated)`, "");
@@ -144,7 +144,7 @@ export function renderHtml(r: InvestigationReport): string {
   const c = r.conclusion;
   const parts: string[] = [];
   parts.push(`<h1>Sentinel investigation report</h1><p class="sub">${esc(r.investigation.title)}</p>`);
-  parts.push(`<dl><dt>Investigation</dt><dd class="mono">${esc(r.investigation.id)}</dd><dt>Service / severity</dt><dd>${esc(r.investigation.service)} · ${esc(r.investigation.severity)}</dd><dt>Status</dt><dd>${esc(r.investigation.status)}${r.investigation.stopReason ? ` (${esc(r.investigation.stopReason)})` : ""} · report ${esc(r.state)}</dd><dt>Timeline</dt><dd>alert ${esc(r.timestamps.alertFiredAt)} · created ${esc(r.timestamps.createdAt)} · started ${esc(r.timestamps.startedAt ?? "-")} · finished ${esc(r.timestamps.finishedAt ?? "-")}</dd><dt>Runtime</dt><dd>${esc(r.runtime.modelTransport ?? "none recorded")} · ${r.runtime.modelCalls} model call(s) · ${r.runtime.resumes} resume(s)<br>${esc(describeModelIdentity(r.runtime.modelIdentity))}<br><small>${esc(r.runtime.note)}</small></dd><dt>Generated</dt><dd>${esc(r.generatedAt)}</dd></dl>`);
+  parts.push(`<dl><dt>Investigation</dt><dd class="mono">${esc(r.investigation.id)}</dd><dt>Service / severity</dt><dd>${esc(r.investigation.service)} · ${esc(r.investigation.severity)}</dd><dt>Status</dt><dd>${esc(r.investigation.status)}${r.investigation.stopReason ? ` (${esc(r.investigation.stopReason)})` : ""} · report ${esc(r.state)}</dd><dt>Timeline</dt><dd>alert ${esc(r.timestamps.alertFiredAt)} · created ${esc(r.timestamps.createdAt)} · started ${esc(r.timestamps.startedAt ?? "-")} · finished ${esc(r.timestamps.finishedAt ?? "-")}</dd><dt>Runtime</dt><dd>${esc(r.runtime.modelTransport ?? "none recorded")} · at least ${r.runtime.modelCalls} model call(s) · ${r.runtime.resumes} resume(s)<br>${esc(describeModelIdentity(r.runtime.modelIdentity))}<br><small>${esc(r.runtime.note)}</small></dd><dt>Generated</dt><dd>${esc(r.generatedAt)}</dd></dl>`);
   parts.push(`<h2>Conclusion</h2>` + (c ? `<p><strong>${c.outcome === "DIAGNOSIS" ? `Diagnosis: ${esc(c.label)}` : "No conclusion drawn (abstained)"}</strong> · confidence ${(c.confidence * 100).toFixed(0)}% (model-stated, uncalibrated)</p><pre>${esc(c.summary)}</pre>${c.abstainReason ? `<p>Abstain reason: ${esc(c.abstainReason)}</p>` : ""}` : `<p><em>No conclusion has been recorded yet.</em></p>`));
   if (r.hypotheses.length) parts.push(`<h2>Hypotheses (latest)</h2>` + table(["Label", "Score", "Status", "Supporting records"], r.hypotheses.map((h) => [h.label, h.score.toFixed(2), h.status, h.supporting.join(", ") || "-"])));
   if (r.hypothesisHistory.length > 1) parts.push(`<h2>Hypothesis revisions</h2>` + table(["Step", "Hypotheses"], r.hypothesisHistory.map((h) => [String(h.step), h.hypotheses.map((x) => `${x.label} ${x.score.toFixed(2)} ${x.status}`).join("; ") || "-"])));
