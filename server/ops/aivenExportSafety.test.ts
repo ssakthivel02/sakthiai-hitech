@@ -132,6 +132,18 @@ describe("shared Aiven export helper — offline mock commands only", () => {
     }
   });
 
+  it("rejects quoted and escaped usernames before invoking the dump", () => {
+    for (const candidate of ['"avnadmin"', "'avnadmin'", '"root"', "avn\\sadmin"]) {
+      const f = setup();
+      const contents = readFileSync(f.cnf, "utf8").replace("user=backup_reader", "user=" + candidate);
+      writeFileSync(f.cnf, contents, { mode: 0o600 });
+      const result = f.run();
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain("Unsafe client options");
+      expect(readdirSync(f.output)).toEqual([]);
+    }
+  });
+
   it("uses an exclusive option file and suppresses login paths", () => {
     const source = readFileSync(script, "utf8");
     expect(source).toContain('mysqldump --defaults-file="$MYSQL_CLIENT_CNF" --no-login-paths');

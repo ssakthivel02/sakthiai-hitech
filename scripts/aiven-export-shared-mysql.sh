@@ -48,6 +48,8 @@ if ! awk '
     sub(/[ \t]+$/, "", value)
     if (key !~ /^(host|port|user|password|ssl-ca|ssl-mode)$/ || seen[key]++) valid = 0
     if (key == "ssl-mode" && value != "VERIFY_IDENTITY") valid = 0
+    # MySQL parses quoted and escaped option-file values; require an exact literal username.
+    if (key == "user" && value !~ /^[A-Za-z_][A-Za-z0-9_-]*$/) valid = 0
     if ((key == "host" || key == "user" || key == "password" || key == "ssl-ca") && value == "") valid = 0
   }
   END {
