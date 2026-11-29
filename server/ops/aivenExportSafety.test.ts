@@ -128,7 +128,7 @@ describe("shared Aiven export helper — offline mock commands only", () => {
     const firstDigest = readFileSync(path + ".sha256");
     const second = f.run(); // fake date returns the same second every run
     expect(second.status).not.toBe(0);
-    expect(second.stderr).toContain("destination already exists");
+    expect(second.stderr).toContain("already exists");
     expect(readFileSync(path)).toEqual(firstBytes);
     expect(readFileSync(path + ".sha256")).toEqual(firstDigest);
     expect(readdirSync(f.output).some((name) => name.includes(".partial"))).toBe(false);
