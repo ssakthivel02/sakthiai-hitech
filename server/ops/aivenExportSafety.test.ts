@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const script = fileURLToPath(new URL("../scripts/aiven-export-shared-mysql.sh", import.meta.url));
+const script = fileURLToPath(new URL("../../scripts/aiven-export-shared-mysql.sh", import.meta.url));
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
