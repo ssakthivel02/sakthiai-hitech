@@ -17,6 +17,8 @@ export interface SentinelRuntimeConfig {
   decisionContext?: boolean;
   /** Known fixture's literal/minute interface only; explicit server configuration, default off. */
   literalQueryGuidance?: boolean;
+  /** Operator-only lossless JSON text factoring, default off; no environment or payload switch. */
+  sharedJsonEvidence?: boolean;
   /** Request JSON-object mode only when the endpoint is also explicitly enabled for it. */
   jsonMode?: boolean;
   /** wall-clock limit for one model decision */ policyTimeoutMs: number;

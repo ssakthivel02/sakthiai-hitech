@@ -14,6 +14,7 @@ export interface GatewayOptions {
   /** Experimental opt-in: repair engine-audited ledger violations within the existing format retry/call/deadline limits. Default off. */ ledgerFeedback?: boolean;
   /** Qualification-only opt-in: server decision time and latest structural result recap. No diagnostic verification; default off. */ decisionContext?: boolean;
   /** Operator declaration for known literal/minute fixture interfaces only. No connector inference or production environment switch. */ literalQueryGuidance?: boolean;
+  /** Lossless presentation of canonical JSON evidence; original broker/trace/verifier text unchanged. Default off. */ sharedJsonEvidence?: boolean;
 }
 
 /**
@@ -27,14 +28,14 @@ export class GatewayPolicy implements AsyncPolicy {
   private readonly t: ModelTransport; private readonly o: Required<GatewayOptions>;
   constructor(transport: ModelTransport, opts: GatewayOptions = {}) {
     this.t = transport;
-    this.o = { maxModelCalls: opts.maxModelCalls ?? 40, formatRetries: opts.formatRetries ?? 1, maxResponseChars: opts.maxResponseChars ?? 20_000, maxPromptChars: opts.maxPromptChars ?? 200_000, ledgerFeedback: opts.ledgerFeedback === true, decisionContext: opts.decisionContext === true, literalQueryGuidance: opts.literalQueryGuidance === true };
-    this.id = `gateway:${transport.id}${this.o.ledgerFeedback ? ":ledger-feedback-v1" : ""}${this.o.decisionContext ? ":decision-context-v1" : ""}${this.o.literalQueryGuidance ? ":literal-query-v1" : ""}`;
-    this.note = (transport.kind === "mock" ? "LLM-contract policy over a MOCK transport: replies are scripted by the caller; this is NOT model reasoning." : `LLM policy via ${transport.kind} transport ${transport.id}`) + (this.o.ledgerFeedback ? "; opt-in bounded ledger feedback (not semantic verification)" : "") + (this.o.decisionContext ? "; opt-in server decision context (not semantic verification)" : "") + (this.o.literalQueryGuidance ? "; opt-in literal query/minute declaration (not connector attestation)" : "");
+    this.o = { maxModelCalls: opts.maxModelCalls ?? 40, formatRetries: opts.formatRetries ?? 1, maxResponseChars: opts.maxResponseChars ?? 20_000, maxPromptChars: opts.maxPromptChars ?? 200_000, ledgerFeedback: opts.ledgerFeedback === true, decisionContext: opts.decisionContext === true, literalQueryGuidance: opts.literalQueryGuidance === true, sharedJsonEvidence: opts.sharedJsonEvidence === true };
+    this.id = `gateway:${transport.id}${this.o.ledgerFeedback ? ":ledger-feedback-v1" : ""}${this.o.decisionContext ? ":decision-context-v1" : ""}${this.o.literalQueryGuidance ? ":literal-query-v1" : ""}${this.o.sharedJsonEvidence ? ":shared-json-v1" : ""}`;
+    this.note = (transport.kind === "mock" ? "LLM-contract policy over a MOCK transport: replies are scripted by the caller; this is NOT model reasoning." : `LLM policy via ${transport.kind} transport ${transport.id}`) + (this.o.ledgerFeedback ? "; opt-in bounded ledger feedback (not semantic verification)" : "") + (this.o.decisionContext ? "; opt-in server decision context (not semantic verification)" : "") + (this.o.literalQueryGuidance ? "; opt-in literal query/minute declaration (not connector attestation)" : "") + (this.o.sharedJsonEvidence ? "; opt-in lossless JSON evidence presentation" : "");
   }
 
   async next(view: PolicyView, signal?: AbortSignal, audit?: DecisionLedgerAudit): Promise<Decision> {
     if (this.o.ledgerFeedback && !audit) throw new Error("LEDGER_AUDIT_UNAVAILABLE");
-    const base = buildPrompt(view, this.o.decisionContext ? new Date().toISOString() : undefined, this.o.literalQueryGuidance);
+    const base = buildPrompt(view, this.o.decisionContext ? new Date().toISOString() : undefined, this.o.literalQueryGuidance, this.o.sharedJsonEvidence);
     if (base.system.length + base.user.length > this.o.maxPromptChars) throw new Error("PROMPT_TOO_LARGE");
     let user = base.user, lastReason = "", finalOnly = false;
     const rejections: NonNullable<ModelMeta["contract_rejections"]> = [];

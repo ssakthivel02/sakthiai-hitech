@@ -17,6 +17,7 @@ import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { buildView } from "./view";
 import { MockModelTransport } from "./engine/model_transport";
+import { decodeSharedJsonEvidence } from './engine/shared_json_evidence';
 import { ID, OTHER_WS, WS, fakeCtx, goodModel, hyp, newRow, ridsIn } from "./testkit";
 import type { DiagnosticBinding } from "./types";
 
@@ -184,6 +185,30 @@ describe.skipIf(skip)("Sentinel through the governed MCP connector path (synthet
     expect(calls[0]!.params.arguments).toEqual({ service: 'orders-db', q: 'failed|error|500', window: 60 });
     const events = await store.readEvents(WS, ID); expect(verifyTrace(events, ID).ok).toBe(true);
     expect((await store.get(WS, ID))?.status).toBe('ABSTAINED');
+  });
+
+  it('presents shared JSON to the model while preserving original HTTP evidence in SQL, reports and restore', async () => {
+    const rows = Array.from({ length: 8 }, (_, i) => {
+      const ts = `2026-10-01T09:59:00.00${i}Z`;
+      return { ts, level: 'INFO', text: JSON.stringify({ at: ts, path: '/healthz', host: 'synthetic-service', status: 200, requestId: `probe-${i}` }) };
+    });
+    fake.handlers.search_logs = () => ({ content: [{ type: 'text', text: JSON.stringify(rows) }] });
+    const inputs: any[] = [];
+    const model = new MockModelTransport(req => {
+      const state = JSON.parse(req.user); inputs.push(state);
+      return JSON.stringify(state.history.length
+        ? { type: 'FINAL', outcome: 'ABSTAIN', label: 'INCONCLUSIVE', summary: 'Only health observations are available.', cited: [state.history[0].records.at(-1).rid], confidence: 0, remediation_proposal: 'No change proposed' }
+        : { type: 'CALL', tool: 'logs.search', target: 'orders-db', rationale: 'Read authorized diagnostics', hypotheses: [] });
+    });
+    await createSentinelInvestigateHandler({ store, mcp, enabled: () => true, config: () => ({ ...cfg(), sharedJsonEvidence: true }), modelFor: () => model })(fakeCtx().ctx);
+    const events = await store.readEvents(WS, ID), result = toolResultFromEvent(events.find(e => e.type === 'tool_result')!, 0);
+    expect(inputs[1].history[0].text_encoding?.format).toBe('shared-json-v1');
+    expect(decodeSharedJsonEvidence(inputs[1].history[0])).toEqual(result.records.map(({ rid, ts, level, text }) => ({ rid, ts, level, text })));
+    expect(result.records.map(r => r.text)).toEqual(rows.map(r => r.text)); expect(verifyTrace(events, ID).ok).toBe(true);
+    const restored = new Broker(caseFromRecord((await store.get(WS, ID))!), { exec: () => { throw new Error('No call on restore'); } }); restored.restore([result]);
+    expect(restored.results[0]!.result_hash).toBe(result.result_hash); expect(restored.results[0]!.records).toEqual(result.records);
+    const report = buildReport(buildView((await store.get(WS, ID))!, events));
+    expect(JSON.stringify(report)).toContain('probe-7'); expect(fake.requests.filter(r => r.method === 'tools/call')).toHaveLength(1);
   });
 
   it("completes an investigation end to end through the production connector, with provenance, audit and no secret leakage", async () => {
