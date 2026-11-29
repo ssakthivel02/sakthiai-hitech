@@ -27,10 +27,36 @@ need() { command -v "$1" >/dev/null 2>&1 || fail "Required operator tool missing
 [[ -r "$MYSQL_CLIENT_CNF" && -r "$AGE_RECIPIENTS_FILE" ]] || fail 'Required input file not readable.'
 [[ "$(stat -c %a "$MYSQL_CLIENT_CNF")" == 600 ]] || fail 'MySQL client file must have mode 0600.'
 [[ "$(stat -c %u "$MYSQL_CLIENT_CNF")" == "$(id -u)" ]] || fail 'MySQL client file must belong to the current user.'
-# Exact TLS-identity verification is mandatory; validate the client config format
-# without printing any secret, host, or connection string to logs.
-grep -Eiq '^[[:space:]]*ssl-mode[[:space:]]*=[[:space:]]*VERIFY_IDENTITY[[:space:]]*$' "$MYSQL_CLIENT_CNF" || fail 'MySQL SSL identity verification is not configured.'
-grep -Eiq '^[[:space:]]*ssl-ca[[:space:]]*=' "$MYSQL_CLIENT_CNF" || fail 'MySQL CA certificate is not configured.'
+# Reject alternate option-file groups, includes, duplicate keys and weak TLS
+# without logging secrets. Only one explicit [client] profile is authorized.
+if ! awk '
+  BEGIN { section = 0; valid = 1 }
+  {
+    line = $0
+    sub(/\r$/, "", line)
+    sub(/^[ \t]+/, "", line)
+    sub(/[ \t]+$/, "", line)
+    if (line == "" || line ~ /^[#;]/) next
+    if (line == "[client]") { section++; next }
+    if (line ~ /^\[/ || line ~ /^!/) { valid = 0; next }
+    equal = index(line, "=")
+    if (section != 1 || equal < 2) { valid = 0; next }
+    key = tolower(substr(line, 1, equal - 1))
+    gsub(/[ \t]/, "", key)
+    value = substr(line, equal + 1)
+    sub(/^[ \t]+/, "", value)
+    sub(/[ \t]+$/, "", value)
+    if (key !~ /^(host|port|user|password|ssl-ca|ssl-mode)$/ || seen[key]++) valid = 0
+    if (key == "ssl-mode" && value != "VERIFY_IDENTITY") valid = 0
+    if ((key == "host" || key == "user" || key == "password" || key == "ssl-ca") && value == "") valid = 0
+  }
+  END {
+    if (!valid || section != 1 || !seen["host"] || !seen["user"] ||
+        !seen["password"] || !seen["ssl-ca"] || !seen["ssl-mode"]) exit 1
+  }
+' "$MYSQL_CLIENT_CNF"; then
+  fail 'Unsafe client options: require one [client] group, unique required settings, TLS VERIFY_IDENTITY and no includes.'
+fi
 
 # Refuse an administrator identity or non-Aiven host even when approvals are set.
 # Option-file values are read silently and never echoed to logs.
@@ -55,8 +81,8 @@ trap cleanup EXIT
 
 # One logical InnoDB consistent snapshot spans the four explicitly enumerated
 # databases. Concurrent DDL/non-transactional engines require separate evidence.
-# --defaults-extra-file MUST be the first option (password never appears in argv).
-if ! mysqldump --defaults-extra-file="$MYSQL_CLIENT_CNF" \
+# --defaults-file MUST be first; --no-login-paths suppresses inherited login-path credentials.
+if ! mysqldump --defaults-file="$MYSQL_CLIENT_CNF" --no-login-paths \
     --single-transaction --quick --skip-lock-tables --no-tablespaces \
     --set-gtid-purged=OFF --default-character-set=utf8mb4 --hex-blob \
     --triggers --routines --events \

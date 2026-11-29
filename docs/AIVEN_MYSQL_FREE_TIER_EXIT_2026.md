@@ -77,6 +77,10 @@ No backup is complete merely because an Aiven dashboard shows a timestamp.
 
 ## B — Private operator logical export (example; **do not execute without approval**)
 
+**Client option-file isolation:** MySQL 8.4 documents that --defaults-extra-file adds a file to the usual search path; later user/login options can override the intended account or TLS identity. The reviewed operator helper uses --defaults-file first and --no-login-paths, and rejects additional option groups, includes, duplicate/unknown settings or weaker TLS. The client option file must contain one [client] group with host, user, password, ssl-ca and ssl-mode=VERIFY_IDENTITY. This does not replace independent credential, network and grant verification. Official reference: https://dev.mysql.com/doc/refman/8.4/en/option-file-options.html .
+
+
+
 On the approved operator machine, use a mode-0600 MySQL options file such as `/private/path/source.cnf`, with verified host, user, password, port, `ssl-mode=VERIFY_IDENTITY` and `ssl-ca`. Check the selected MySQL client supports the options and the Aiven endpoint certificate matches the actual host before connecting. Do not echo or commit the file.
 
 **Mandatory plaintext-staging gate (STOP if unverified):** The sample below writes a *compressed but unencrypted* SQL dump before a later encryption step. A pathname containing `encrypted-workspace` is **not** evidence of encryption. Before executing it, the operator must independently verify that `OUT_DIR` resides on an approved **encrypted-at-rest, unlocked and access-controlled volume**, record that verification privately, and confirm that plaintext staging and filesystem snapshots are excluded from unapproved cloud sync, automatic backup, swap and temporary-file locations. If that cannot be proven, **do not run the example**. Instead obtain security review of a vetted streaming-encryption pipeline that writes only ciphertext to disk (with separately retained keys and authenticated-encryption integrity); do not invent a one-off shell encryption command. The operator must also define post-copy plaintext-staging cleanup and retention controls, understanding that deleting a local file is not proof that its blocks, replicas or snapshots are securely erased.
@@ -92,10 +96,10 @@ SOURCE_CNF=/private/path/source.cnf
 OUT_DIR=/private/encrypted-workspace/sakthiai-preview-export
 mkdir -p "$OUT_DIR"
 
-# --defaults-extra-file MUST be the first mysqldump option.
+# --defaults-file MUST be first; --no-login-paths blocks inherited login credentials.
 # A frozen-write window is preferable; --single-transaction covers transactional tables,
 # not an arbitrary concurrent DDL/schema change.
-mysqldump --defaults-extra-file="$SOURCE_CNF" \
+mysqldump --defaults-file="$SOURCE_CNF" --no-login-paths \
   --single-transaction --quick --skip-lock-tables --no-tablespaces \
   --set-gtid-purged=OFF --default-character-set=utf8mb4 \
   --hex-blob --triggers --routines --events \

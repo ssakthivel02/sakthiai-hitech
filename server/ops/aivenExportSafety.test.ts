@@ -22,7 +22,7 @@ function setup() {
   const argsFile = join(root, "dump-args.txt");
   writeFileSync(cnf, [
     "[client]", "host=preview.test.aivencloud.com", "user=backup_reader",
-    "ssl-mode=VERIFY_IDENTITY", "ssl-ca=/mock/trusted-ca.pem", "",
+    "password=offline-test-only", "ssl-mode=VERIFY_IDENTITY", "ssl-ca=/mock/trusted-ca.pem", "",
   ].join("\n"), { mode: 0o600 });
   chmodSync(cnf, 0o600);
   writeFileSync(recipients, "age1offline-mock-public-recipient\n", { mode: 0o600 });
@@ -32,7 +32,7 @@ function setup() {
     chmodSync(path, 0o700);
   };
   executable("mysqldump", [
-    '[[ "$1" == "--defaults-extra-file=$MYSQL_CLIENT_CNF" ]] || exit 86',
+    '[[ "$1" == "--defaults-file=$MYSQL_CLIENT_CNF" && "$2" == "--no-login-paths" ]] || exit 86',
     'printf "%s\\n" "$*" > "$MOCK_ARGS_FILE"',
     "printf 'OFFLINE_SQL_FIXTURE_ONLY\\n'",
   ]);
@@ -110,6 +110,32 @@ describe("shared Aiven export helper — offline mock commands only", () => {
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain("Encrypted export failed");
     expect(readdirSync(f.output)).toEqual([]);
+  });
+
+  it("rejects an overriding mysqldump account group", () => {
+    const f = setup();
+    writeFileSync(f.cnf, readFileSync(f.cnf, "utf8") + "\n[mysqldump]\nuser=avnadmin\n", { mode: 0o600 });
+    const result = f.run();
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("Unsafe client options");
+    expect(readdirSync(f.output)).toEqual([]);
+  });
+
+  it("rejects !include, duplicate TLS settings and extra client groups", () => {
+    for (const injection of ["!include /tmp/another.cnf", "ssl-mode=DISABLED", "[client]\nuser=avnadmin"]) {
+      const f = setup();
+      writeFileSync(f.cnf, readFileSync(f.cnf, "utf8") + "\n" + injection + "\n", { mode: 0o600 });
+      const result = f.run();
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain("Unsafe client options");
+      expect(readdirSync(f.output)).toEqual([]);
+    }
+  });
+
+  it("uses an exclusive option file and suppresses login paths", () => {
+    const source = readFileSync(script, "utf8");
+    expect(source).toContain('mysqldump --defaults-file="$MYSQL_CLIENT_CNF" --no-login-paths');
+    expect(source).not.toContain("--defaults-extra-file");
   });
 
   it("uses PID-scoped temporary files and atomic publication to prevent cross-run clobber", () => {
