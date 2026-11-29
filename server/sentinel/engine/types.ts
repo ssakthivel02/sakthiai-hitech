@@ -18,6 +18,7 @@ export type CallStatus = "OK" | "NO_DATA" | "TIMEOUT" | "ERROR" | "DENIED";
 export interface ToolResult {
   seq: number; request: ToolRequest; status: CallStatus; deny_reason?: string; error?: string;
   source_system?: string; records: EvRecord[];
+  /** Known pipeline clipping; absent in historical traces means unrecorded, not complete. */ truncated?: boolean;
   quarantined: Array<{ rid: string; pattern: string; original_sha256: string }>;
   attempts: number; replayed: boolean; virtual_ms: number; result_hash: string;
 }

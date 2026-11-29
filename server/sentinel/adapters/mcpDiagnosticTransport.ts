@@ -22,32 +22,38 @@ const LEVELS = new Set(["TRACE", "DEBUG", "INFO", "NOTICE", "WARN", "WARNING", "
 
 /** Turn connector text into evidence-ready records. Structured JSON arrays of {ts,level,text} are honoured; anything else is split by line.
  * Missing event timestamps stay unknown (empty string); retrieval time is not event time. The verifier refuses unknown timestamps in citations. */
-export function recordsFromText(text: string, _retrievedAt: string, truncated: boolean): WorldRecord[] {
+function parseRecords(text: string, truncated: boolean): { records: WorldRecord[]; truncated: boolean } {
+  let clipped = truncated;
+  const finish = (records: WorldRecord[]) => ({ records: withNote(records, clipped), truncated: clipped });
   const out: WorldRecord[] = [];
   const t = text.trim();
   if (t.startsWith("[")) {
     try {
       const arr = JSON.parse(t) as unknown;
       if (Array.isArray(arr)) {
+        if (arr.length > MAX_LINES) clipped = true;
         for (const x of arr.slice(0, MAX_LINES)) {
           if (x && typeof x === "object" && typeof (x as { text?: unknown }).text === "string") {
             const o = x as { ts?: unknown; level?: unknown; text: string };
             out.push({ ts: typeof o.ts === "string" ? o.ts : "", level: typeof o.level === "string" ? o.level.toUpperCase().slice(0, 16) : "INFO", text: o.text });
           } else if (typeof x === "string") out.push({ ts: "", level: "INFO", text: x });
         }
-        if (out.length) return withNote(out, truncated);
+        if (out.length) return finish(out);
       }
     } catch { /* not JSON: fall through to line mode */ }
   }
   for (const raw of t.split(/\r?\n/)) {
     const line = raw.trim();
     if (!line) continue;
-    if (out.length >= MAX_LINES) break;
+    if (out.length >= MAX_LINES) { clipped = true; break; }
     const m = LINE.exec(line);
     if (m && LEVELS.has(m[2]!.toUpperCase())) out.push({ ts: m[1]!, level: m[2]!.toUpperCase(), text: m[3]! });
     else out.push({ ts: "", level: "INFO", text: line });
   }
-  return withNote(out, truncated);
+  return finish(out);
+}
+export function recordsFromText(text: string, _retrievedAt: string, truncated: boolean): WorldRecord[] {
+  return parseRecords(text, truncated).records;
 }
 const withNote = (r: WorldRecord[], truncated: boolean): WorldRecord[] => (truncated && r.length ? [...r, { ts: "", level: "NOTE", text: "[connector output was truncated]" }] : r);
 
@@ -88,11 +94,11 @@ export class McpDiagnosticTransport implements ToolTransport {
       return { kind: "error", virtual_ms: ms(), code: "TRANSPORT_ERROR" };
     }
     if (res.isError) return { kind: "error", virtual_ms: ms(), code: "MCP_TOOL_ERROR" };
-    const records = recordsFromText(res.text, res.provenance.retrievedAt, res.truncated);
+    const parsed = parseRecords(res.text, res.truncated), records = parsed.records;
     const obs: WorldObs[] = records.length ? [{
       obs_id: "o-" + sha256([tenant, tool, target, JSON.stringify(opts.args ?? null), res.provenance.retrievedAt, b.connectorId].join("|")).slice(0, 12),
       tool, target, tenant, source_system: `mcp:${res.provenance.connectorName}`.slice(0, 120), records,
     }] : [];
-    return { kind: "ok", obs, virtual_ms: ms() };
+    return { kind: "ok", obs, virtual_ms: ms(), truncated: parsed.truncated };
   }
 }

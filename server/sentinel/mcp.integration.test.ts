@@ -11,7 +11,10 @@ import { verifyTrace } from "./engine/trace";
 import { Broker } from "./engine/broker";
 import { caseFromRecord } from "./caseDoc";
 import { McpDiagnosticTransport } from "./adapters/mcpDiagnosticTransport";
-import { buildReport } from "./report";
+import { toolResultFromEvent } from "./replay";
+import { buildReport, renderHtml, renderMarkdown } from "./report";
+import { writeFileSync } from "node:fs";
+import path from "node:path";
 import { buildView } from "./view";
 import { MockModelTransport } from "./engine/model_transport";
 import { ID, OTHER_WS, WS, fakeCtx, goodModel, hyp, newRow, ridsIn } from "./testkit";
@@ -66,6 +69,7 @@ describe.skipIf(skip)("Sentinel through the governed MCP connector path (synthet
   afterAll(async () => { await fake?.close(); await db?.close(); });
   beforeEach(async () => {
     reset();
+    await db.pool.promise().query("DELETE FROM mcpConnectorAudit");
     await db.pool.promise().query("DELETE FROM sentinelEvents"); await db.pool.promise().query("DELETE FROM sentinelInvestigations");
     const r = await store.create(newRow({ bindings: bindings(connectorId), allowedTools: ["logs.search", "metrics.query"] }));
     await store.attachTask(r.workspaceId, r.id, "22222222-2222-4222-8222-222222222222");
@@ -94,6 +98,31 @@ describe.skipIf(skip)("Sentinel through the governed MCP connector path (synthet
     expect((await mcpStore.listAudit(WS, 100)).filter(a => a.action === "CALL_TOOL")).toHaveLength(beforeAudit);
     expect(await mcpStore.listAudit(OTHER_WS, 100)).toEqual([]);
     await expect(validateBindingsLive(mcp, actor, ambiguous)).rejects.toThrow(/parameter names must be distinct/);
+  });
+
+  it("retains clipping disclosure through HTTP, persisted trace, model history and report when trailing notes are dropped", async () => {
+    const text = JSON.stringify(Array.from({ length: 60 }, (_, i) => ({ ts: "2026-10-01T09:59:00Z", level: "INFO", text: i === 59 ? "Later counter-observation omitted by the record bound" : "Observed row " + i })));
+    expect(text.length).toBeLessThan(32000);
+    fake.handlers.search_logs = () => ({ content: [{ type: "text", text }] });
+    const modelInputs: any[] = [];
+    const model = new MockModelTransport(req => {
+      const state = JSON.parse(req.user); modelInputs.push(state);
+      if (!state.history.length) return JSON.stringify({ type: "CALL", tool: "logs.search", target: "orders-db", rationale: "Read diagnostics", hypotheses: [] });
+      return JSON.stringify({ type: "FINAL", outcome: "ABSTAIN", label: "INCONCLUSIVE", summary: "Only a bounded diagnostic excerpt is available.", cited: [], contradictions: [], confidence: 0.1, remediation_proposal: "", hypotheses: [] });
+    });
+    await createSentinelInvestigateHandler({ store, mcp, enabled: () => true, config: cfg, modelFor: () => model })(fakeCtx().ctx);
+    const events = await store.readEvents(WS, ID), result = events.find(e => e.type === "tool_result")!.payload as any;
+    expect(result.records).toHaveLength(50); expect(result.records.some((r: any) => r.level === "NOTE")).toBe(false);
+    expect(result.truncated).toBe(true); expect(modelInputs[1].history[0].truncated).toBe(true); expect(verifyTrace(events, ID).ok).toBe(true);
+    const reconstructed = toolResultFromEvent({ payload: result }, 0);
+    const restoredBroker = new Broker(caseFromRecord((await store.get(WS, ID))!), { exec: () => { throw new Error("Restore must not execute diagnostics"); } });
+    restoredBroker.restore([reconstructed]); expect(restoredBroker.results[0]!.truncated).toBe(true);
+    const view = buildView((await store.get(WS, ID))!, events), report = buildReport(view);
+    expect(view.toolCalls[0]!.truncated).toBe(true); expect(report.toolActivity[0]!.truncated).toBe(true);
+    expect(renderMarkdown(report)).toContain("Output clipped"); expect(renderHtml(report)).toContain("Output clipped");
+    const evidenceDir = process.env.SENTINEL_TRUNCATION_EVIDENCE_DIR;
+    if (evidenceDir) writeFileSync(path.join(evidenceDir, "sql-disclosure.json"), JSON.stringify({ scope: "Scripted model, real handler/SQL/HTTP connector; output disclosure, not accuracy", connectorOutput: JSON.parse(text), modelInputs, investigation: await store.get(WS, ID), events, report, keptRecords: result.records.length, clippingFlag: result.truncated }, null, 2) + "\n", { flag: "wx" });
+    expect(fake.requests.filter(r => r.method === "tools/call")).toHaveLength(1);
   });
 
   it("completes an investigation end to end through the production connector, with provenance, audit and no secret leakage", async () => {

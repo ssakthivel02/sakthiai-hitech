@@ -41,7 +41,7 @@ export function buildPrompt(view: PolicyView): { system: string; user: string } 
   const evidence_inventory = { clean_records: records.size, distinct_observations: observations.size, tools_with_records: tools,
     minimum_for_diagnosis: { records: 2, observations: 2, tools: 2 }, structural_minimum_met: records.size >= 2 && observations.size >= 2 && tools.length >= 2 };
   const defaults = uncachedDefaultRequests(view);
-  const user = JSON.stringify({ case: visibleCase, history: view.history.map((h) => ({ request: h.request, status: h.status, replayed: h.replayed, deny_reason: h.deny_reason, records: h.records.map((r) => ({ rid: r.rid, ts: r.ts, level: r.level, text: r.text })) })),
+  const user = JSON.stringify({ case: visibleCase, history: view.history.map((h) => ({ request: h.request, status: h.status, replayed: h.replayed, truncated: typeof h.truncated === "boolean" ? h.truncated : null, deny_reason: h.deny_reason, records: h.records.map((r) => ({ rid: r.rid, ts: r.ts, level: r.level, text: r.text })) })),
     ...(view.hypothesis_context ? { hypothesis_context: view.hypothesis_context } : {}),
     evidence_inventory,
     budget: { calls_left: view.calls_left, steps_left: view.steps_left, virtual_ms_left: view.virtual_ms_left, force_final: view.force_final, structural_final_outcomes: evidence_inventory.structural_minimum_met ? ["DIAGNOSIS", "ABSTAIN"] : ["ABSTAIN"] },

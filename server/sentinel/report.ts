@@ -15,7 +15,7 @@ export interface InvestigationReport {
   hypothesisHistory: Array<{ step: number; hypotheses: Hypothesis[] }>;
   citations: Array<Pick<EvidenceView, "rid" | "tool" | "target" | "ts" | "level" | "text"> & { source: string | null; step: number }>;
   contradictions: Array<[string | null, string | null]>;
-  toolActivity: Array<{ step: number; tool: string; target: string; status: string; records: number; quarantined: number; durationMs: number; denyReason: string | null; source: string | null; replayed: boolean }>;
+  toolActivity: Array<{ step: number; tool: string; target: string; status: string; records: number; quarantined: number; durationMs: number; denyReason: string | null; source: string | null; replayed: boolean; truncated?: boolean | null }>;
   remediation: null | { proposal: string; status: "PROPOSED_NOT_EXECUTED"; requiresApproval: true; executed: false; approval: "NONE_RECORDED" };
   /** API-level lifecycle audit (who created / cancelled / exported). Execution itself is evidenced by the hash-chained trace and the connector audit log. */
   audit: Array<{ action: string; actorUserId: number; detail: string | null; createdAt: string }>;
@@ -26,6 +26,7 @@ export interface InvestigationReport {
 }
 
 export const REPORT_DISCLOSURES = [
+  "Diagnostic output is bounded. No observed clipping covers known pipeline limits, not source completeness; historical clipping flags may be unrecorded.",
   "Sentinel is read-only. It has no write capability and executed no remediation; any remediation shown is a proposal that requires human approval.",
   "The conclusion is an AI-generated hypothesis supported by the cited records. 'Verified' means structural evidence checks passed, not that the root cause is proven.",
   "Distinct tool names and observation IDs do not attest independent underlying sources; structural checks do not establish causal correctness or timestamp authenticity.",
@@ -67,7 +68,7 @@ export function buildReport(v: InvestigationView, now: Date = new Date(), audit:
     hypothesisHistory: v.hypotheses.history,
     citations: (v.final?.citations ?? []).map((c) => ({ rid: c.rid, tool: c.tool, target: c.target, ts: c.ts, level: c.level, text: c.text, source: sourceOf.get(c.callIndex) ?? null, step: c.step })),
     contradictions: (v.final?.contradictions ?? []).map(([a, b]) => [a?.rid ?? null, b?.rid ?? null]),
-    toolActivity: v.toolCalls.map((t) => ({ step: t.step, tool: t.tool, target: t.target, status: t.status, records: t.recordCount, quarantined: t.quarantinedCount, durationMs: t.durationMs, denyReason: t.denyReason, source: t.sourceSystem, replayed: t.replayed })),
+    toolActivity: v.toolCalls.map((t) => ({ step: t.step, tool: t.tool, target: t.target, status: t.status, records: t.recordCount, quarantined: t.quarantinedCount, durationMs: t.durationMs, denyReason: t.denyReason, source: t.sourceSystem, replayed: t.replayed, truncated: t.truncated ?? null })),
     remediation: v.final ? { proposal: v.final.remediation.text, status: v.final.remediation.status, requiresApproval: true, executed: false, approval: "NONE_RECORDED" as const } : null,
     audit: audit.slice(0, 50).map((a) => ({ action: a.action, actorUserId: a.actorUserId, detail: a.detail, createdAt: a.createdAt })),
     nextSafeSteps: v.final?.nextSafeSteps ?? [],
@@ -115,8 +116,8 @@ export function renderMarkdown(r: InvestigationReport): string {
   if (r.contradictions.length) { L.push(`## Contradictions`, ""); for (const [a, b] of r.contradictions) L.push(`- ${cell(a ?? "?")} ↔ ${cell(b ?? "?")}`); L.push(""); }
   L.push(`## Diagnostic tool activity`, "");
   if (r.toolActivity.length) {
-    L.push(`| Step | Tool | Target | Source | Status | Records | Quarantined | ms |`, `|---|---|---|---|---|---|---|---|`);
-    for (const t of r.toolActivity) L.push(`| ${t.step} | ${cell(t.tool)} | ${cell(t.target)} | ${cell(t.source ?? "-")} | ${t.status}${t.denyReason ? ` (${cell(t.denyReason)})` : ""}${t.replayed ? " (replayed)" : ""} | ${t.records} | ${t.quarantined} | ${t.durationMs} |`);
+    L.push(`| Step | Tool | Target | Source | Status | Records | Output clipped | Quarantined | ms |`, `|---|---|---|---|---|---|---|---|---|`);
+    for (const t of r.toolActivity) L.push(`| ${t.step} | ${cell(t.tool)} | ${cell(t.target)} | ${cell(t.source ?? "-")} | ${t.status}${t.denyReason ? ` (${cell(t.denyReason)})` : ""}${t.replayed ? " (replayed)" : ""} | ${t.records} | ${t.truncated === true ? "yes" : t.truncated === false ? "not observed" : "not recorded"} | ${t.quarantined} | ${t.durationMs} |`);
   } else L.push("_No diagnostic tool was called._");
   L.push("");
   if (r.remediation) { L.push(`## Proposed remediation (NOT executed — requires human approval)`, "", `Approval status: ${r.remediation.approval} · executed: no`, "", fence(r.remediation.proposal), ""); }
@@ -150,7 +151,7 @@ export function renderHtml(r: InvestigationReport): string {
   if (r.hypothesisHistory.length > 1) parts.push(`<h2>Hypothesis revisions</h2>` + table(["Step", "Hypotheses"], r.hypothesisHistory.map((h) => [String(h.step), h.hypotheses.map((x) => `${x.label} ${x.score.toFixed(2)} ${x.status}`).join("; ") || "-"])));
   if (r.citations.length) parts.push(`<h2>Cited evidence</h2>` + r.citations.map((x) => `<div class="ev"><div class="mono">${esc(x.rid)}</div><div>${esc(x.tool)} on ${esc(x.target)} · ${esc(x.ts)} · ${esc(x.level)} · source ${esc(x.source ?? "unknown")} · step ${x.step}</div><pre>${esc(x.text)}</pre></div>`).join(""));
   if (r.contradictions.length) parts.push(`<h2>Contradictions</h2><ul>${r.contradictions.map(([a, b]) => `<li>${esc(a ?? "?")} ↔ ${esc(b ?? "?")}</li>`).join("")}</ul>`);
-  parts.push(`<h2>Diagnostic tool activity</h2>` + (r.toolActivity.length ? table(["Step", "Tool", "Target", "Source", "Status", "Records", "Quarantined", "ms"], r.toolActivity.map((t) => [String(t.step), t.tool, t.target, t.source ?? "-", `${t.status}${t.denyReason ? ` (${t.denyReason})` : ""}${t.replayed ? " (replayed)" : ""}`, String(t.records), String(t.quarantined), String(t.durationMs)])) : `<p><em>No diagnostic tool was called.</em></p>`));
+  parts.push(`<h2>Diagnostic tool activity</h2>` + (r.toolActivity.length ? table(["Step", "Tool", "Target", "Source", "Status", "Records", "Output clipped", "Quarantined", "ms"], r.toolActivity.map((t) => [String(t.step), t.tool, t.target, t.source ?? "-", `${t.status}${t.denyReason ? ` (${t.denyReason})` : ""}${t.replayed ? " (replayed)" : ""}`, String(t.records), t.truncated === true ? "yes" : t.truncated === false ? "not observed" : "not recorded", String(t.quarantined), String(t.durationMs)])) : `<p><em>No diagnostic tool was called.</em></p>`));
   if (r.remediation) parts.push(`<h2>Proposed remediation <span class="tag">NOT executed · requires human approval</span></h2><p>Approval status: ${esc(r.remediation.approval)}</p><pre>${esc(r.remediation.proposal)}</pre>`);
   if (r.nextSafeSteps.length) parts.push(`<h2>Next safe steps</h2><ul>${r.nextSafeSteps.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`);
   if (r.verification) parts.push(`<h2>Verification</h2><p>Structural checks: <strong>${r.verification.passed ? "passed" : "failed"}</strong></p><p>${esc(r.verification.note)}</p>${r.verification.rejectedChecks.length ? `<p>Rejected checks: ${esc(r.verification.rejectedChecks.join("; "))}</p>` : ""}`);

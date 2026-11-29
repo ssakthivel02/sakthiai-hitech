@@ -18,6 +18,7 @@ export function toolResultFromEvent(e: { payload: unknown }, index: number): Too
     seq: index, request: p.request, status: p.status, records: p.records, quarantined: p.quarantined, attempts: p.attempts, replayed: p.replayed, virtual_ms: p.virtual_ms, result_hash: p.result_hash,
     ...(p.deny_reason !== undefined && p.deny_reason !== null ? { deny_reason: p.deny_reason } : {}),
     ...(p.error !== undefined && p.error !== null ? { error: p.error } : {}),
+    ...(p.truncated !== undefined ? { truncated: p.truncated } : {}),
     ...(p.source_system !== undefined && p.source_system !== null ? { source_system: p.source_system } : {}),
   };
   return r;

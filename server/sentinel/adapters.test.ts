@@ -117,7 +117,7 @@ describe("recordsFromText", () => {
     expect(recordsFromText("archived line", retrieved, false)[0]!.ts).toBe("");
     expect(recordsFromText("2026-09-01T10:00:00Z ERROR old event", retrieved, false)[0]!.ts).toBe("2026-09-01T10:00:00Z");
   });
-  it("caps the number of lines", () => { expect(recordsFromText(Array.from({ length: 500 }, (_, i) => `line ${i}`).join("\n"), "T", false)).toHaveLength(200); });
+  it("caps the number of lines", () => { const rows = recordsFromText(Array.from({ length: 500 }, (_, i) => `line ${i}`).join("\n"), "T", false); expect(rows.filter(r => r.level !== "NOTE")).toHaveLength(200); expect(rows.filter(r => r.level === "NOTE")).toHaveLength(1); });
 });
 
 describe("binding shape validation", () => {

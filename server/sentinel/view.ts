@@ -14,7 +14,7 @@ export interface EvidenceView { rid: string; ts: string; level: string; text: st
 export interface ToolCallView {
   index: number; step: number; tool: string; target: string; args: Record<string, unknown> | null;
   status: "PENDING" | CallStatus; denyReason: string | null; error: string | null; attempts: number; replayed: boolean; durationMs: number;
-  sourceSystem: string | null; recordCount: number; quarantinedCount: number; rids: string[];
+  truncated: boolean | null; sourceSystem: string | null; recordCount: number; quarantinedCount: number; rids: string[];
 }
 export interface DecisionView { step: number; type: "CALL" | "FINAL"; rationale: string | null; request: ToolRequest | null; hypotheses: Hypothesis[]; model: { attempt: number; modelCalls: number; reasoningChars: number | null; transport: string; provenance: ModelProvenanceView | null; tokensIn: number | null; tokensOut: number | null } | null }
 export interface ModelProvenanceView { providerId: string; modelId: string; profileId: string; providerKind: string; billingMode: string; configSource: string; usageSource: string; latencyMs: number; runtimeClass: string | null; endpointProfile: string | null; invokedAt: string | null; correlationId: string | null; verification: string | null; fallbackOccurred: boolean | null; cost: { amount: number; unit: string; estimated: boolean } | null }
@@ -142,7 +142,7 @@ export function buildView(row: InvestigationRecord, events: StoredEvent[]): Inve
       case "hypothesis_revision": { const r = p as unknown as RevisionEvent; revisions.push(r); ledgerWarnings.push(...arr<string>(r.warnings));
         timeline.push({ seq: e.seq, kind: e.type, tone: r.warnings?.length ? "warn" : "info", step: r.step ?? null,
           label: r.leader_changed ? `Leading hypothesis changed: ${r.leader_before ?? "none"} → ${r.leader_after ?? "none"}` : "Hypotheses revised", detail: r.warnings?.length ? `Ledger warning: ${r.warnings.join("; ")}` : r.justified ? "Justified by new evidence" : null }); break; }
-      case "resumed": resumes = Math.max(resumes, Number(p.resumes) || resumes + 1); timeline.push({ seq: e.seq, kind: e.type, tone: "warn", step: Number(p.from_step) || null, label: "Resumed after an interruption", detail: `Restored ${p.restored_results ?? 0} earlier tool result(s); no completed call was repeated` }); break;
+      case "resumed": resumes = Math.max(resumes, Number(p.resumes) || resumes + 1); timeline.push({ seq: e.seq, kind: e.type, tone: "warn", step: Number(p.from_step) || null, label: "Resumed after an interruption", detail: `Restored ${p.restored_results ?? 0} recorded tool result(s); interrupted reads may be retried` }); break;
       case "cancelled": timeline.push({ seq: e.seq, kind: e.type, tone: "warn", step: Number(p.step) || null, label: "Cancelled by operator", detail: p.in_flight ? `Stopped while a ${p.in_flight} call was in flight` : null }); break;
       case "policy_error": timeline.push({ seq: e.seq, kind: e.type, tone: "bad", step: Number(p.step) || null, label: "Model decision failed", detail: typeof p.message === "string" ? trunc(p.message, 200) : null }); break;
       case "call_after_limit_ignored": timeline.push({ seq: e.seq, kind: e.type, tone: "warn", step: Number(p.step) || null, label: "Budget reached; further tool request ignored", detail: null }); break;
@@ -164,12 +164,12 @@ export function buildView(row: InvestigationRecord, events: StoredEvent[]): Inve
     const recs = arr<EvRecord>(p.records);
     for (const r of recs) evidence.push({ rid: r.rid, ts: r.ts, level: r.level, text: r.text, quarantined: r.quarantined, tool: rq.tool, target: rq.target, step: st, cited: cited.has(r.rid), callIndex: index });
     return { index, step: st, tool: rq.tool, target: rq.target, args: (rq.args as Record<string, unknown>) ?? null, status: p.status as CallStatus, denyReason: p.deny_reason ?? null, error: p.error ?? null, attempts: Number(p.attempts) || 0,
-      replayed: Boolean(p.replayed), durationMs: Math.round(Number(p.virtual_ms) || 0), sourceSystem: p.source_system ?? null, recordCount: recs.length, quarantinedCount: arr(p.quarantined).length, rids: recs.map((r) => r.rid) };
+      replayed: Boolean(p.replayed), durationMs: Math.round(Number(p.virtual_ms) || 0), truncated: typeof p.truncated === "boolean" ? p.truncated : null, sourceSystem: p.source_system ?? null, recordCount: recs.length, quarantinedCount: arr(p.quarantined).length, rids: recs.map((r) => r.rid) };
   });
   // A request without a result yet is shown as a live PENDING call.
   if (!ended && requests.length > results.length) {
     const rq = requests[requests.length - 1]!;
-    toolCalls.push({ index: toolCalls.length, step: rq.step, tool: rq.request.tool, target: rq.request.target, args: (rq.request.args as Record<string, unknown>) ?? null, status: "PENDING", denyReason: null, error: null, attempts: 0, replayed: false, durationMs: 0, sourceSystem: null, recordCount: 0, quarantinedCount: 0, rids: [] });
+    toolCalls.push({ index: toolCalls.length, step: rq.step, tool: rq.request.tool, target: rq.request.target, args: (rq.request.args as Record<string, unknown>) ?? null, status: "PENDING", denyReason: null, error: null, attempts: 0, replayed: false, durationMs: 0, truncated: null, sourceSystem: null, recordCount: 0, quarantinedCount: 0, rids: [] });
   }
   const byRid = new Map(evidence.map((e) => [e.rid, e]));
 

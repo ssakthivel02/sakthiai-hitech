@@ -148,7 +148,7 @@ export class Investigation {
   recordTool(res: ToolResult): void {
     this.noteRids(res);
     this.hist.push(res);
-    this.trace.add("tool_result", this.vt, { step: this.step, request: res.request, status: res.status, deny_reason: res.deny_reason, error: res.error, source_system: res.source_system, records: res.records, quarantined: res.quarantined, attempts: res.attempts, replayed: res.replayed, virtual_ms: res.virtual_ms, result_hash: res.result_hash });
+    this.trace.add("tool_result", this.vt, { step: this.step, request: res.request, status: res.status, deny_reason: res.deny_reason, error: res.error, source_system: res.source_system, ...(res.truncated !== undefined ? { truncated: res.truncated } : {}), records: res.records, quarantined: res.quarantined, attempts: res.attempts, replayed: res.replayed, virtual_ms: res.virtual_ms, result_hash: res.result_hash });
     this.phase = "AWAIT_DECISION"; this.pending = null;
   }
 

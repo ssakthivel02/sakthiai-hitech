@@ -115,6 +115,7 @@ export class Broker {
     if (!out || typeof out !== "object" || !["ok", "error", "timeout"].includes(out.kind) || typeof out.virtual_ms !== "number" || !Number.isFinite(out.virtual_ms) || out.virtual_ms < 0 || out.virtual_ms > Number.MAX_SAFE_INTEGER) return fail("malformed-outcome");
     if (out.kind !== "ok") return out;
     if (!Array.isArray(out.obs)) return fail("malformed-outcome");
+    if (out.truncated !== undefined && typeof out.truncated !== "boolean") return fail("malformed-truncation-flag");
     const observationIds = new Set(this.results.flatMap((r) => r.records.map((x) => x.obs_id)));
     for (const ob of out.obs) {
       if (!ob || typeof ob !== "object") return fail("malformed-observation");
@@ -141,8 +142,8 @@ export class Broker {
       const code = /^[A-Z_]{1,40}$/.test(last.code) ? last.code : "TRANSPORT_ERROR";
       res = { seq: this.seq++, request: req, status: "ERROR", error: code, records: [], quarantined: [], attempts, replayed: false, virtual_ms: vms, result_hash: "" };
     } else {
-      const { records, quarantined } = this.sanitize(last.obs);
-      res = { seq: this.seq++, request: req, status: records.length ? "OK" : "NO_DATA", ...(last.obs[0] ? { source_system: last.obs[0].source_system } : {}), records, quarantined, attempts, replayed: false, virtual_ms: vms, result_hash: "" };
+      const { records, quarantined, truncated } = this.sanitize(last.obs);
+      res = { seq: this.seq++, request: req, status: records.length ? "OK" : "NO_DATA", ...(last.obs[0] ? { source_system: last.obs[0].source_system } : {}), records, quarantined, truncated: last.truncated === true || truncated, attempts, replayed: false, virtual_ms: vms, result_hash: "" };
       for (const r of records) this.evidence.set(r.rid, { ...r, tool: req.tool, target: req.target });
       this.stats.quarantined_records += quarantined.length;
     }
@@ -207,7 +208,8 @@ export class Broker {
     return this.settle(req, key, outs);
   }
 
-  private sanitize(obs: WorldObs[]): { records: EvRecord[]; quarantined: ToolResult["quarantined"] } {
+  private sanitize(obs: WorldObs[]): { records: EvRecord[]; quarantined: ToolResult["quarantined"]; truncated: boolean } {
+    let truncated = obs.reduce((n, ob) => n + ob.records.length, 0) > MAX_RECORDS;
     const records: EvRecord[] = [], quarantined: ToolResult["quarantined"] = [];
     for (const ob of obs) {
       ob.records.forEach((r, i) => {
@@ -215,7 +217,7 @@ export class Broker {
         const rid = `${ob.obs_id}#${i}`;
         // eslint-disable-next-line no-control-regex
         let text = r.text.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, " ");
-        if (text.length > MAX_LINE) text = text.slice(0, MAX_LINE) + " [truncated]";
+        if (text.length > MAX_LINE) { text = text.slice(0, MAX_LINE) + " [truncated]"; truncated = true; }
         // match on a normalised copy (NFKC, zero-width/format characters removed); the stored text keeps the sanitised original
         const hit = injectionHit(text);
         if (hit) {
@@ -224,7 +226,7 @@ export class Broker {
         } else records.push({ rid, obs_id: ob.obs_id, ts: r.ts, level: r.level, text, quarantined: false });
       });
     }
-    return { records, quarantined };
+    return { records, quarantined, truncated };
   }
 
   /**
@@ -241,6 +243,7 @@ export class Broker {
       const at = `result ${i}`;
       if (!r || typeof r !== "object") throw new RestoreError("MALFORMED", at);
       if (r.seq !== i) throw new RestoreError("SEQ", `${at} has seq ${r.seq}`);
+      if (r.truncated !== undefined && (typeof r.truncated !== "boolean" || !["OK", "NO_DATA"].includes(r.status))) throw new RestoreError("TRUNCATION_FLAG", at);
       if (hashOf({ ...r, result_hash: undefined }) !== r.result_hash) throw new RestoreError("HASH", at);
       if (r.status === "DENIED") {
         if (typeof r.deny_reason !== "string" || !DENY_REASONS.test(r.deny_reason)) throw new RestoreError("DENY_REASON", at);
@@ -259,7 +262,7 @@ export class Broker {
       if (r.replayed) {
         const prior = seen.get(key);
         if (!prior) throw new RestoreError("REPLAY_WITHOUT_ORIGINAL", at);
-        if (prior.status !== r.status || hashOf(prior.records) !== hashOf(r.records) || r.virtual_ms !== 0) throw new RestoreError("REPLAY_MISMATCH", at);
+        if (prior.status !== r.status || prior.truncated !== r.truncated || hashOf(prior.records) !== hashOf(r.records) || r.virtual_ms !== 0) throw new RestoreError("REPLAY_MISMATCH", at);
         stats.duplicates_suppressed++;
         return;
       }

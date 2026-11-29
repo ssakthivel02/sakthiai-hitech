@@ -29,7 +29,7 @@ export function ToolActivity({ calls, onJump }: { calls: ToolCall[]; onJump: (ri
               <Wrench className="size-4 shrink-0 text-[var(--deep)]" aria-hidden />
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-sm font-semibold"><span className="font-mono">{c.tool}</span> <span className="text-[var(--muted)]">on</span> <span className="font-mono">{c.target}</span></span>
-                <span className="block text-xs text-[var(--muted)]">Step {c.step} · {c.status === "PENDING" ? "in progress" : formatDuration(c.durationMs)} · {c.recordCount} record(s){c.quarantinedCount ? ` · ${c.quarantinedCount} quarantined` : ""}{c.replayed ? " · replayed" : ""}</span>
+                <span className="block text-xs text-[var(--muted)]">Step {c.step} · {c.status === "PENDING" ? "in progress" : formatDuration(c.durationMs)} · {c.recordCount} record(s){c.quarantinedCount ? ` · ${c.quarantinedCount} quarantined` : ""}{c.replayed ? " · replayed" : ""}{c.truncated === true ? " · partial output" : c.truncated == null ? " · output coverage not recorded" : ""}</span>
               </span>
               <ToneBadge tone={CALL_TONE[c.status] ?? "info"}>{CALL_LABEL[c.status] ?? c.status}</ToneBadge>
               <ChevronDown className={cn("size-4 transition-transform motion-reduce:transition-none", isOpen && "rotate-180")} aria-hidden />
@@ -38,6 +38,8 @@ export function ToolActivity({ calls, onJump }: { calls: ToolCall[]; onJump: (ri
               <div className="space-y-2 border-t border-[var(--line)] p-3 text-sm">
                 {deny && <p className="text-red-800">{deny}</p>}
                 {c.error && <p className="text-red-800">Adapter error code: <span className="font-mono">{c.error}</span></p>}
+                {c.truncated === true && <p className="text-amber-900">Output was clipped. Narrow the query or time range before relying on missing observations.</p>}
+                {c.truncated == null && <p className="text-[var(--muted)]">Output clipping was not recorded for this call.</p>}
                 {c.sourceSystem && <p className="text-[var(--muted)]">Source: <span className="font-mono">{c.sourceSystem}</span> · attempts: {c.attempts}</p>}
                 {c.args && <p className="text-[var(--muted)]">Arguments: <span className="font-mono">{JSON.stringify(c.args)}</span></p>}
                 {c.rids.length > 0 && (
