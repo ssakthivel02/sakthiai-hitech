@@ -105,7 +105,7 @@ describe.skipIf(skipMysqlSuite())('populated Sentinel backup and terminal recove
     if (evidenceDir) writeFileSync(path.join(evidenceDir, 'interrupted-' + boundary + '.json'), JSON.stringify({ scope: 'Disposable real SQL logical restore after simulated acknowledgement loss; scripted model/tools, no process kill or live provider', boundary, migrations, sourceDatabase: source.name, restoredDatabase: target.name, backupManifest: backup.manifest, verifiedTables: restored.tables, investigationBefore: before, investigationAfter: after, eventsBefore, eventsAfter, taskBefore, taskAfter, modelCallsBefore, actualModelCalls, firstReads: firstTools.calls, resumedReads: secondTools.calls, genuineModelCalls: 0, managedDatabaseTouched: false }, null, 2) + '\n', { flag: 'wx' });
   }, 30000);
 
-  it.each(['tool-result', 'model-reservation'] as const)('resumes after SIGKILL and logical restore at %s with the original lease and budget', async boundary => {
+  it.each(['tool-result', 'model-reservation', 'uncommitted-read'] as const)('resumes after SIGKILL and logical restore at %s with the original lease and budget', async boundary => {
     const source = await fresh(), migrations = await applyMigrations(source.url), store = new MysqlSentinelStore(async () => source.db), tasks = new MysqlTaskStore(async () => source.db);
     await store.create(newRow()); const queued = await tasks.create({ workspaceId: WS, type: 'sentinel.investigate', input: { investigationId: ID }, maxAttempts: 2 }); await store.attachTask(WS, ID, queued.task.id);
     const child = fork(fileURLToPath(new URL('./testing/hardCrashWorker.ts', import.meta.url)), [boundary, queued.task.id], { execArgv: ['--import', 'tsx'], env: { ...process.env, TEST_DATABASE_URL: source.url }, stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
@@ -122,8 +122,9 @@ describe.skipIf(skipMysqlSuite())('populated Sentinel backup and terminal recove
       expect(child.kill('SIGKILL')).toBe(true); expect(await exited).toEqual({ code: null, signal: 'SIGKILL' });
       const taskBefore = (await tasks.get(WS, queued.task.id))!, before = (await store.get(WS, ID))!, eventsBefore = await store.readEvents(WS, ID);
       expect(taskBefore).toMatchObject({ state: 'RUNNING', attempt: 1, leaseOwner: 'owned-crash-fixture', checkpoint: { modelCalls: 1 } }); expect(before.status).toBe('RUNNING');
-      expect(eventsBefore.some(e => e.type === 'run_end')).toBe(false); expect(paused.scriptedCalls).toBe(boundary === 'tool-result' ? 1 : 0);
-      expect(paused.toolCalls.map(c => c.tool)).toEqual(boundary === 'tool-result' ? ['logs.search'] : []);
+      expect(eventsBefore.some(e => e.type === 'run_end')).toBe(false); expect(paused.scriptedCalls).toBe(boundary === 'model-reservation' ? 0 : 1);
+      expect(paused.toolCalls.map(c => c.tool)).toEqual(boundary === 'model-reservation' ? [] : ['logs.search']);
+      expect(eventsBefore.some(e => e.type === 'tool_result')).toBe(boundary === 'tool-result');
       const backup = await backupDatabase(source.url, { migrationTags: migrations }), target = await fresh(), restored = await restoreDatabase(target.url, backup); expect(restored.ok).toBe(true);
       const recoveredStore = new MysqlSentinelStore(async () => target.db), recoveredTasks = new MysqlTaskStore(async () => target.db);
       expect(await recoveredTasks.get(WS, taskBefore.id)).toEqual(taskBefore); expect(await recoveredStore.readEvents(WS, ID)).toEqual(eventsBefore);
@@ -134,8 +135,8 @@ describe.skipIf(skipMysqlSuite())('populated Sentinel backup and terminal recove
         modelFor: () => ({ id: model.id, kind: model.kind, complete: async request => { resumedModelCalls++; return model.complete(request); } }) });
       expect((await new TaskWorker({ store: recoveredTasks, handlers: { 'sentinel.investigate': handler }, owner: 'after-hard-restore', leaseMs: 2000 }).runOnce()).status).toBe('succeeded');
       const taskAfter = (await recoveredTasks.get(WS, taskBefore.id))!, after = (await recoveredStore.get(WS, ID))!, eventsAfter = await recoveredStore.readEvents(WS, ID);
-      expect(taskAfter).toMatchObject({ state: 'SUCCEEDED', attempt: 2, checkpoint: { modelCalls: boundary === 'tool-result' ? 3 : 4 } }); expect(paused.scriptedCalls + resumedModelCalls).toBe(3);
-      expect([...paused.toolCalls, ...resumedTools.calls].map(c => c.tool)).toEqual(['logs.search', 'metrics.query']); expect(after).toMatchObject({ outcome: 'DIAGNOSIS', label: 'DISK_FULL', verified: true });
+      expect(taskAfter).toMatchObject({ state: 'SUCCEEDED', attempt: 2, checkpoint: { modelCalls: boundary === 'model-reservation' ? 4 : 3 } }); expect(paused.scriptedCalls + resumedModelCalls).toBe(3);
+      expect([...paused.toolCalls, ...resumedTools.calls].map(c => c.tool)).toEqual(boundary === 'uncommitted-read' ? ['logs.search', 'logs.search', 'metrics.query'] : ['logs.search', 'metrics.query']); expect(after).toMatchObject({ outcome: 'DIAGNOSIS', label: 'DISK_FULL', verified: true });
       expect(eventsAfter.slice(0, eventsBefore.length)).toEqual(eventsBefore); expect(verifyTrace(eventsAfter, ID).ok).toBe(true); expect(eventsAfter.filter(e => e.type === 'final')).toHaveLength(1);
       const evidenceDir = process.env.SENTINEL_RECOVERY_EVIDENCE_DIR;
       if (evidenceDir) writeFileSync(path.join(evidenceDir, 'hard-crash-' + boundary + '.json'), JSON.stringify({ scope: 'Actual owned test-worker SIGKILL; disposable same-version SQL backup/restore; scripted model and tools, no real provider or managed system', boundary, childPid: child.pid, exit: await exited, paused, sourceDatabase: source.name, restoredDatabase: target.name, backupManifest: backup.manifest, verifiedTables: restored.tables, taskBefore, taskAfter, investigationBefore: before, investigationAfter: after, eventsBefore, eventsAfter, leaseWaitMs: waitMs, leaseOrBudgetResetBySQL: false, resumedModelCalls, resumedReads: resumedTools.calls, genuineModelCalls: 0 }, null, 2) + '\n', { flag: 'wx' });
