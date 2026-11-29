@@ -8,6 +8,9 @@ import { createSentinelInvestigateHandler } from "./handler";
 import { MysqlSentinelStore } from "./store.mysql";
 import { BindingError, validateBindingsLive } from "./adapters/contract";
 import { verifyTrace } from "./engine/trace";
+import { Broker } from "./engine/broker";
+import { caseFromRecord } from "./caseDoc";
+import { McpDiagnosticTransport } from "./adapters/mcpDiagnosticTransport";
 import { buildReport } from "./report";
 import { buildView } from "./view";
 import { MockModelTransport } from "./engine/model_transport";
@@ -74,6 +77,23 @@ describe.skipIf(skip)("Sentinel through the governed MCP connector path (synthet
     await expect(validateBindingsLive(mcp, actor, bad)).rejects.toBeInstanceOf(BindingError);
     await expect(validateBindingsLive(mcp, { workspaceId: OTHER_WS, userId: 9 }, bindings(connectorId))).rejects.toThrow(/connector not found in this workspace/);
     expect((await mcp.discover(actor, connectorId)).deniedTools.map((t) => t.name)).toContain("delete_record");
+  });
+
+  it("blocks a persisted query/target alias before a model query can reach an out-of-inventory service", async () => {
+    const ambiguous = [{ ...bindings(connectorId)[0]!, queryParam: "service" }];
+    const saved = await store.create(newRow({ id: "33333333-3333-4333-8333-333333333333", bindings: ambiguous, allowedTools: ["logs.search"] }));
+    const row = (await store.get(WS, saved.id))!;
+    const doc = caseFromRecord(row), transport = new McpDiagnosticTransport({ service: mcp, workspaceId: WS, userId: 3, tenant: doc.tenant, bindings: ambiguous });
+    const broker = new Broker(doc, transport);
+    const beforeAudit = (await mcpStore.listAudit(WS, 100)).filter(a => a.action === "CALL_TOOL").length;
+    const result = await broker.callAsync({ tool: "logs.search", target: "orders-db", args: { query: "outside-inventory-service" } });
+    const calls = fake.requests.filter(r => r.method === "tools/call");
+    // Baseline captures an actual HTTP call whose service argument replaced the approved broker target.
+    expect(calls.map(r => r.params.arguments)).toEqual([]);
+    expect(result).toMatchObject({ status: "ERROR", error: "INVALID_BINDING", records: [] });
+    expect((await mcpStore.listAudit(WS, 100)).filter(a => a.action === "CALL_TOOL")).toHaveLength(beforeAudit);
+    expect(await mcpStore.listAudit(OTHER_WS, 100)).toEqual([]);
+    await expect(validateBindingsLive(mcp, actor, ambiguous)).rejects.toThrow(/parameter names must be distinct/);
   });
 
   it("completes an investigation end to end through the production connector, with provenance, audit and no secret leakage", async () => {

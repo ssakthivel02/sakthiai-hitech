@@ -43,6 +43,25 @@ describe("McpDiagnosticTransport", () => {
     expect(called).toBe(0);
   });
 
+  it.each([
+    { targetParam: "service", queryParam: "service", windowParam: "minutes" },
+    { targetParam: "service", queryParam: "q", windowParam: "service" },
+    { targetParam: "service", queryParam: "q", windowParam: "q" },
+  ])("refuses persisted ambiguous parameter mappings before connector execution: %j", async mapping => {
+    const seen: unknown[] = [];
+    const transport = new McpDiagnosticTransport({ service: { callTool: async (...args) => { seen.push(args); return res("2026-10-01T09:58:00Z ERROR foreign-target payload"); } }, workspaceId: 7, tenant, bindings: [{ ...binding, ...mapping }] });
+    const outcome = await transport.exec(tenant, "logs.search", "svc", { args: { query: "outside-inventory", window_min: 15 } });
+    expect(seen).toEqual([]);
+    expect(outcome).toMatchObject({ kind: "error", code: "INVALID_BINDING" });
+  });
+
+  it("keeps the approved target when fixed arguments contain a conflicting target value", async () => {
+    const seen: unknown[] = [];
+    const transport = new McpDiagnosticTransport({ service: { callTool: async (...args) => { seen.push(args); return res("2026-10-01T09:58:00Z INFO observed"); } }, workspaceId: 7, tenant, bindings: [{ ...binding, fixedArgs: { service: "outside-inventory" } }] });
+    expect((await transport.exec(tenant, "logs.search", "svc", { args: { query: "request-r1", window_min: 15 } })).kind).toBe("ok");
+    expect((seen[0] as any[])[3]).toEqual({ service: "svc", q: "request-r1", minutes: 15 });
+  });
+
   it("maps connector failures to engine outcomes without leaking messages", async () => {
     expect(await make(async () => { throw new McpPolicyError("TIMEOUT", "secret detail"); }).exec(tenant, "logs.search", "svc")).toMatchObject({ kind: "timeout" });
     expect(await make(async () => { throw new McpPolicyError("DENIED", "tool is mutating: secret-token-123"); }).exec(tenant, "logs.search", "svc")).toEqual(expect.objectContaining({ kind: "error", code: "MCP_DENIED" }));
@@ -103,6 +122,13 @@ describe("recordsFromText", () => {
 
 describe("binding shape validation", () => {
   const ok = { tool: "logs.search" as const, connectorId: CID, mcpTool: "search_logs", targetParam: "service" };
+  it.each([
+    { queryParam: "service" },
+    { windowParam: "service" },
+    { queryParam: "same", windowParam: "same" },
+  ])("rejects aliased target/query/window parameters at creation: %j", mapping => {
+    expect(() => validateBindingShape([{ ...ok, ...mapping }])).toThrow(/parameter names must be distinct/);
+  });
   it("accepts a read binding; rejects duplicates, mutation-looking names and bad ids", () => {
     expect(() => validateBindingShape([ok])).not.toThrow();
     expect(() => validateBindingShape([ok, ok])).toThrow(BindingError);

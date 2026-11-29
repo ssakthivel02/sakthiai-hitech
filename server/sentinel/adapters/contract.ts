@@ -17,6 +17,12 @@ const MUTATING = /(^|[._-])(set|write|create|delete|remove|update|restart|reboot
 
 export class BindingError extends Error { constructor(msg: string) { super(msg); this.name = "BindingError"; } }
 
+/** Dynamic values must never overwrite the target or each other during MCP argument mapping. */
+export function hasParameterAliases(binding: Pick<DiagnosticBinding, "targetParam" | "queryParam" | "windowParam">): boolean {
+  const names = [binding.targetParam, binding.queryParam, binding.windowParam].filter(name => name !== undefined);
+  return new Set(names).size !== names.length;
+}
+
 /** Pure structural validation of caller-supplied bindings. Rejects write tools, duplicate bindings and mutation-looking MCP tool names. */
 export function validateBindingShape(bindings: readonly DiagnosticBinding[]): void {
   if (!bindings.length) throw new BindingError("at least one diagnostic binding is required");
@@ -31,6 +37,7 @@ export function validateBindingShape(bindings: readonly DiagnosticBinding[]): vo
     if (!NAME.test(b.mcpTool)) throw new BindingError("invalid mcpTool name");
     if (MUTATING.test(b.mcpTool)) throw new BindingError(`mcp tool name looks like a mutation: ${b.mcpTool}`);
     for (const p of [b.targetParam, b.queryParam, b.windowParam]) if (p !== undefined && !PARAM.test(p)) throw new BindingError("invalid parameter name");
+    if (hasParameterAliases(b)) throw new BindingError("diagnostic parameter names must be distinct");
     if (b.fixedArgs && Object.keys(b.fixedArgs).some((k) => !PARAM.test(k))) throw new BindingError("invalid fixed argument name");
   }
 }

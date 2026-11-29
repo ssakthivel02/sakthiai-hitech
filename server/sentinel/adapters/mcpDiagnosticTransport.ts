@@ -4,6 +4,7 @@ import type { WorldObs, WorldRecord } from "../engine/types";
 import type { McpActor, NormalizedResult } from "../../connectors/mcp";
 import { McpPolicyError } from "../../connectors/mcp";
 import type { DiagnosticBinding } from "../types";
+import { hasParameterAliases } from "./contract";
 
 type CallTool = (actor: McpActor, connectorId: string, tool: string, args: Record<string, unknown>, opts?: { signal?: AbortSignal }) => Promise<NormalizedResult>;
 export interface McpDiagnosticOptions {
@@ -69,6 +70,8 @@ export class McpDiagnosticTransport implements ToolTransport {
     if (tenant !== this.o.tenant) return { kind: "error", virtual_ms: 1, code: "TENANT_MISMATCH" };
     const b = this.byTool.get(tool);
     if (!b) return { kind: "error", virtual_ms: 1, code: "NO_BINDING" };
+    // Recheck persisted bindings too: creation-time validation cannot protect historical rows.
+    if (hasParameterAliases(b)) return { kind: "error", virtual_ms: 1, code: "INVALID_BINDING" };
     const args: Record<string, unknown> = { ...(b.fixedArgs ?? {}), [b.targetParam]: target };
     const q = opts.args?.["query"]; const w = opts.args?.["window_min"];
     if (b.queryParam && typeof q === "string") args[b.queryParam] = q;
