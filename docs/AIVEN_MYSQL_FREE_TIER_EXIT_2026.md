@@ -35,7 +35,7 @@ The application uses MySQL via Drizzle. A PostgreSQL migration is a code/schema/
 
 The scope of a service-retirement backup is **every retained user/application database** plus relevant media/object storage, not only the database consumed by the SakthiAI release. Do not claim an entire-service recovery or delete/upgrade the service based solely on a successful `sakthiai_preview` export.
 
-For each database, use its **verified, separately authorized** read-only identity and a separate compressed encrypted dump, integrity manifest, storage location and independent restore result. Avoid blanket global MySQL grants, uncontrolled `--all-databases` exports, and dumps to public GitHub runners or artifacts. Coordinate KirthiVerse and RamaVerse lanes with their existing owners/factories; **do not create duplicate issues, repos or migration jobs**. Cross-database consistency matters if services reference one another: a single-database `--single-transaction` snapshot is not proof of a shared atomic snapshot across multiple separate dump invocations. Quiesce writes or plan coordinated snapshot evidence when required.
+For the shared service, preserve **all retained databases** in a coherent encrypted snapshot and verify the resulting inventory and restore for each database individually; use a separately authorized least-privilege export identity, integrity manifest, independent storage and isolated restore proof. Avoid blanket global MySQL grants, uncontrolled `--all-databases` exports, and dumps to public GitHub runners or artifacts. Coordinate KirthiVerse and RamaVerse lanes with their existing owners/factories; **do not create duplicate issues, repos or migration jobs**. Cross-database consistency matters if services reference one another: a single-database `--single-transaction` snapshot is not proof of a shared atomic snapshot across multiple separate dump invocations. Quiesce writes or plan coordinated snapshot evidence when required.
 
 **Operator go/no-go:** if any retained database lacks an independent export and successful isolated restore, the Aiven MySQL free-tier exit remains **OPEN**. A paid MySQL tier may be a temporary retention bridge but does not replace portable recovery proof.
 
@@ -48,7 +48,7 @@ For each database, use its **verified, separately authorized** read-only identit
 5. Record exact source/target service identities out of band. Refuse to run if identities, backup integrity, target isolation, owner permission or TLS checks are unknown.
 6. Keep the existing Aiven service and hosted backups unchanged until a separately verified recovery copy exists. Do not automate deletion after export.
 
-## A — Before starting the service
+## A — Before connecting to the running service (historical power-on controls retained)
 
 ### Network-exposure gate before any recovery power-on
 
@@ -75,45 +75,28 @@ Do **not** power on first and rely on password authentication alone while the br
 
 No backup is complete merely because an Aiven dashboard shows a timestamp.
 
-## B — Private operator logical export (example; **do not execute without approval**)
+## B — Encrypted, controlled shared-service export (operator-only; NOT EXECUTED)
 
-**Client option-file isolation:** MySQL 8.4 documents that --defaults-extra-file adds a file to the usual search path; later user/login options can override the intended account or TLS identity. The reviewed operator helper uses --defaults-file first and --no-login-paths, and rejects additional option groups, includes, duplicate/unknown settings or weaker TLS. The client option file must contain one [client] group with host, user, password, ssl-ca and ssl-mode=VERIFY_IDENTITY. This does not replace independent credential, network and grant verification. Official reference: https://dev.mysql.com/doc/refman/8.4/en/option-file-options.html .
+**Authoritative procedure:** use the exact vetted `scripts/aiven-export-shared-mysql.sh` from PR #48 after all private security and owner approvals are recorded. The historical single-database plaintext-staging example has been retired: **never write an unencrypted SQL or gzip dump to disk** as a shortcut. A directory named `encrypted-workspace` does not prove encryption. The helper streams one four-database InnoDB snapshot through `mysqldump | gzip | age`, so only age ciphertext is written to its operator-controlled destination; it also writes a SHA-256 manifest. Do not run it on GitHub Actions, a shared/public runner, or a general-purpose cloud workspace.
 
+### Preflight (all gates must be independently verified)
 
+- Obtain approval for exactly one coordinated export window across SakthiAI, KirthiVerse, and RamaVerse, preserving `defaultdb` until its contents and ownership are established. Prevent concurrent DDL/writes during the snapshot; determine whether non-InnoDB tables need separate handling. `--single-transaction` cannot make nontransactional engines or concurrent DDL atomic.
+- On Aiven, restrict source IP allowlists to the authorized operator route **without breaking existing required clients**. Verify the actual service host, port, server certificate and CA using TLS `VERIFY_IDENTITY`. The current `0.0.0.0/0` and `::/0` are not a secure default.
+- Provision and verify a dedicated **custom-privilege** export identity; never use `avnadmin` or default administrator grants. Confirm effective `SHOW GRANTS` and necessary object privileges out of band. Do not put credentials, SQL data, sample rows or keys in this public repository.
+- On an approved private Linux/WSL2 machine, install and version-check a compatible MySQL 8.4 `mysqldump`, `age`, `gzip` and `sha256sum`. Prepare an operator-owned mode-0600 `MYSQL_CLIENT_CNF` file, with one `[client]` group, verified `host`, `port` (if required), `user`, `password`, `ssl-ca`, and `ssl-mode=VERIFY_IDENTITY`. The helper rejects extra option groups, included files, duplicate keys and unsafe settings. It calls MySQL with `--defaults-file` first and `--no-login-paths` to prevent inherited credential overrides (see [MySQL 8.4 option-file rules](https://dev.mysql.com/doc/refman/8.4/en/option-file-options.html)).
+- Validate an `AGE_RECIPIENTS_FILE` containing an authorized **public** recipient. Store and back up the corresponding private decryption identity independently of the ciphertext. Select an operator-owned mode-0700 `CIPHERTEXT_OUTPUT_DIR` on appropriate private storage with enough free capacity; arrange secure transfer to independent off-Aiven storage.
 
-On the approved operator machine, use a mode-0600 MySQL options file such as `/private/path/source.cnf`, with verified host, user, password, port, `ssl-mode=VERIFY_IDENTITY` and `ssl-ca`. Check the selected MySQL client supports the options and the Aiven endpoint certificate matches the actual host before connecting. Do not echo or commit the file.
+Once a separately approved operator has verified the above **in their private environment**, set the documented manual approval attestations `APPROVED_EXPORT_WINDOW`, `SECURE_SOURCE_NETWORK_VERIFIED`, `READ_ONLY_USER_VERIFIED`, `SOURCE_WRITES_QUIESCED`, `CONFIRM_SOURCE_PROJECT`, `CONFIRM_SOURCE_SERVICE`, and `CONFIRM_DATABASE_SET`, plus the three private file/directory paths. Use the command in the vetted helper's private operator instructions. Attestation environment variables alone are **not** proof that the network, grants or approvals are actually correct.
 
-**Mandatory plaintext-staging gate (STOP if unverified):** The sample below writes a *compressed but unencrypted* SQL dump before a later encryption step. A pathname containing `encrypted-workspace` is **not** evidence of encryption. Before executing it, the operator must independently verify that `OUT_DIR` resides on an approved **encrypted-at-rest, unlocked and access-controlled volume**, record that verification privately, and confirm that plaintext staging and filesystem snapshots are excluded from unapproved cloud sync, automatic backup, swap and temporary-file locations. If that cannot be proven, **do not run the example**. Instead obtain security review of a vetted streaming-encryption pipeline that writes only ciphertext to disk (with separately retained keys and authenticated-encryption integrity); do not invent a one-off shell encryption command. The operator must also define post-copy plaintext-staging cleanup and retention controls, understanding that deleting a local file is not proof that its blocks, replicas or snapshots are securely erased.
+### Required acceptance evidence (private, not GitHub)
 
-Keep permissions restricted (`umask 077`, protected client configuration, no shell tracing), do not expose credentials/dump contents in logs, and never store private hashes, dumps, decryption keys or account data in GitHub or public CI. Verify an independently stored encrypted copy and complete an approved **decrypt-plus-isolated-restore** test before checking off recoverability. A checksum or provider-managed backup alone does not meet this requirement.
+1. Confirm a successfully completed encrypted four-database export with exit status 0, a nonempty `.sql.gz.age` file and its SHA-256 manifest. Inspect errors for omitted routines/events/triggers and fail closed instead of silently broadening privileges.
+2. Move ciphertext to a separately controlled destination outside Aiven and the operator's machine. Verify stored SHA-256, private-key recoverability and approved custody/retention. A digest alone does not prove the dump can be read, decrypted or restored.
+3. On a separately authorized **empty isolated MySQL 8.4 target**, privately decrypt, decompress and import the complete archive; validate restore status and compare all four source database inventories, migration journals, table/row counts, keys, routines, events, triggers and UTF-8/Tamil sample values. Do not restore into the shared Aiven source or any production service.
+4. Validate referenced images, audio, video, and other object-store assets **separately** from SQL. Capture RPO/RTO, rollback path and operator signoff. If any retained database or required object fails, recovery remains **NO-GO**.
 
-In a private terminal, after independently verifying the target is **source preview only** **and** the mandatory plaintext-staging gate above:
-
-```bash
-set -euo pipefail
-umask 077
-SOURCE_CNF=/private/path/source.cnf
-OUT_DIR=/private/encrypted-workspace/sakthiai-preview-export
-mkdir -p "$OUT_DIR"
-
-# --defaults-file MUST be first; --no-login-paths blocks inherited login credentials.
-# A frozen-write window is preferable; --single-transaction covers transactional tables,
-# not an arbitrary concurrent DDL/schema change.
-mysqldump --defaults-file="$SOURCE_CNF" --no-login-paths \
-  --single-transaction --quick --skip-lock-tables --no-tablespaces \
-  --set-gtid-purged=OFF --default-character-set=utf8mb4 \
-  --hex-blob --triggers --routines --events \
-  --databases sakthiai_preview \
-  | gzip -c > "$OUT_DIR/sakthiai-preview.sql.gz"
-
-test -s "$OUT_DIR/sakthiai-preview.sql.gz"
-gzip -t "$OUT_DIR/sakthiai-preview.sql.gz"
-sha256sum "$OUT_DIR/sakthiai-preview.sql.gz" > "$OUT_DIR/sakthiai-preview.sql.gz.sha256"
-```
-
-If the export lacks required permissions for stored routines or other schema objects, STOP and assess the missing scope; do not silently omit objects or switch to a broad admin account. Treat both the compressed dump and hash as confidential operator artifacts; **encrypt the dump and move it off the Aiven service and operator host** using an approved mechanism, then verify the encrypted copy can be read. SHA-256 verifies a particular file; it does not prove its contents can be restored.
-
-Record privately: exact source service, MySQL version, dump client/version/options, database name, source export time UTC, backup ID/time if available, byte size, plaintext digest, encryption identifier and destination, and operator approval.
+**Status:** No authenticated live Aiven export or actual recovery drill has occurred through this runbook. Offline CI verifies the script's control flow only. Until a privately verified off-platform copy and isolated restore exist, issue #46 remains OPEN/P0.
 
 ## C — Independently verify recovery in an isolated target
 
@@ -140,7 +123,7 @@ Do not use the local MariaDB recovery rehearsal as proof that the managed MySQL 
 
 - [ ] Reported deadline and the affected service independently confirmed.
 - [ ] Every retained database on `hitech-preview-mysql` (SakthiAI, KirthiVerse, RamaVerse, and `defaultdb` if it contains retained data), plus associated object-storage data, has an **approved encrypted independent export** or documented verified disposition.
-- [ ] Both dumps and encrypted files pass integrity checks; immutable hashes recorded.
+- [ ] Shared-service encrypted export, independent ciphertext copy and SHA-256 manifest are verified, and actual decrypt/decompress and isolated restore checks pass.
 - [ ] Scratch restore **actually succeeds** and schema/data/journal comparisons pass.
 - [ ] Media/object recovery is separately tested or explicitly documented as a blocking gap.
 - [ ] Recovery runbook and new database hosting plan approved.
