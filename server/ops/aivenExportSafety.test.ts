@@ -112,6 +112,12 @@ describe("shared Aiven export helper — offline mock commands only", () => {
     expect(readdirSync(f.output)).toEqual([]);
   });
 
+  it("uses PID-scoped temporary files and atomic publication to prevent cross-run clobber", () => {
+    const source = readFileSync(script, "utf8");
+    expect(source).toContain('set -o noclobber');
+    expect(source).toContain('partial="$file.partial.$$"');
+    expect(source).toContain('ln -- "$partial" "$file"');
+  });
   it("refuses an identical timestamp collision without overwriting the existing encrypted copy", () => {
     const f = setup();
     const first = f.run();
