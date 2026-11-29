@@ -3,6 +3,7 @@
 # Operator-controlled only. No live execution without approval, read-only identity,
 # verified TLS, source-network restrictions, quiet DDL and private encryption key.
 set -Eeuo pipefail
+set -o noclobber # Never redirect a dump into an existing partial file.
 umask 077
 
 fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
@@ -47,7 +48,7 @@ mkdir -p -m 700 -- "$CIPHERTEXT_OUTPUT_DIR"
 
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 file="$CIPHERTEXT_OUTPUT_DIR/aiven-shared-mysql-4db-$stamp.sql.gz.age"
-partial="$file.partial"
+partial="$file.partial.$" # Process-scoped, never delete a different run's partial.
 [[ ! -e "$file" && ! -e "$partial" ]] || fail 'Encrypted output file already exists. Refusing overwrite.'
 cleanup() { rm -f -- "$partial"; }
 trap cleanup EXIT
@@ -65,7 +66,8 @@ if ! mysqldump --defaults-extra-file="$MYSQL_CLIENT_CNF" \
 fi
 [[ -s "$partial" ]] || fail 'Encrypted export empty. No backup accepted.'
 chmod 600 -- "$partial"
-mv -n -- "$partial" "$file" || fail 'Could not finalize ciphertext without overwrite.'
+ln -- "$partial" "$file" || fail 'Could not atomically publish ciphertext; destination already exists.'
+rm -f -- "$partial"
 trap - EXIT
 sha256sum -- "$file" > "$file.sha256"
 chmod 600 -- "$file.sha256"
