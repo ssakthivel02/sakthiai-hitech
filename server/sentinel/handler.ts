@@ -135,7 +135,7 @@ export function createSentinelInvestigateHandler(deps: SentinelHandlerDeps): Tas
         }
       },
     };
-    const policy = new GatewayPolicy(model, { maxModelCalls: Math.max(0, cfg.maxModelCalls - modelCalls), formatRetries: cfg.formatRetries, decisionContext: cfg.decisionContext === true });
+    const policy = new GatewayPolicy(model, { maxModelCalls: Math.max(0, cfg.maxModelCalls - modelCalls), formatRetries: cfg.formatRetries, decisionContext: cfg.decisionContext === true, literalQueryGuidance: cfg.literalQueryGuidance === true });
     const transport: ToolTransport = deps.transportFor?.(row) ?? new McpDiagnosticTransport({ service: deps.mcp, workspaceId, userId: row.createdByUserId, tenant: caseDoc.tenant, bindings: row.bindings });
 
     const token: CancelToken = { cancelled: false };

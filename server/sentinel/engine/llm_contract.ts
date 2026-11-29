@@ -1,12 +1,13 @@
 import type { Decision, FinalAnswer, Hypothesis, PolicyView } from "./types";
 import { uncachedDefaultRequests } from "./default_requests";
 import { decisionContext } from "./decision_context";
+import { literalQueryGuidance } from "./literal_query_guidance";
 
 /**
  * Contract for a FUTURE model-backed policy. Nothing here calls a model. It defines (a) what the model is shown and
  * (b) the only JSON it may answer with. The harness, not the model, sets remediation.executed=false / requires_approval=true.
  */
-export function buildPrompt(view: PolicyView, decisionAt?: string): { system: string; user: string } {
+export function buildPrompt(view: PolicyView, decisionAt?: string, withLiteralQueryGuidance = false): { system: string; user: string } {
   const system = [
     "You are an incident-investigation assistant. You may only request READ-ONLY diagnostic tools listed in allowed_tools.",
     "Use target values exactly as listed in tool_policy.allowed_targets. Never derive log-index, file, or resource names from a service name. A denied request is not evidence: do not repeat it. Choose a permitted alternative or ABSTAIN. When budget.force_final is true, return FINAL, never CALL.",
@@ -29,6 +30,7 @@ export function buildPrompt(view: PolicyView, decisionAt?: string): { system: st
     "LABELS (use exactly these identifiers; INCONCLUSIVE only with ABSTAIN):",
     ...Object.entries(view.taxonomy).map(([k, v]) => `- ${k}: ${v}`),
     ...(decisionAt === undefined ? [] : ["decision_context is a server-time snapshot and structural recap, not diagnostic truth. Relative tool windows advance during inference; use the documented connector semantics. NO_DATA applies only to that request: inspect the latest result and all history before claiming evidence is absent. Listed uncached_default_requests are complete default requests; do not invent mandatory arguments. Missing tool types in evidence_inventory require further authorized evidence or abstention, never assumed corroboration."]),
+    ...(withLiteralQueryGuidance ? ["tool_interfaces declares this fixture's literal query/minute contract. Latest request values do not prove execution or source completeness. No literal match does not establish that no failure occurred."] : []),
   ].join("\n");
   // Tenant identity is enforced by the broker and the transport session, never by the model, so the model is not shown it and cannot echo or choose it.
   const { tenant: _tenant, ...visibleCase } = view.case;
@@ -50,7 +52,8 @@ export function buildPrompt(view: PolicyView, decisionAt?: string): { system: st
     // Keep changing guidance after evidence so it cannot invalidate an otherwise reusable history prefix.
     tool_policy: { allowed_targets: [...new Set([...view.case.inventory.services, ...view.case.inventory.hosts])], uncached_default_requests: defaults.requests, uncached_default_requests_omitted: defaults.omitted, denied_requests: view.history.filter((h) => h.status === "DENIED").map((h) => ({ request: h.request, reason: h.deny_reason ?? "DENIED" })) },
     // Append changing context after history to preserve its reusable prefix. Never replace or summarize away evidence.
-    ...(decisionAt === undefined ? {} : { decision_context: decisionContext(view, decisionAt) }) });
+    ...(decisionAt === undefined ? {} : { decision_context: decisionContext(view, decisionAt) }),
+    ...(withLiteralQueryGuidance ? { tool_interfaces: literalQueryGuidance(view) } : {}) });
   return { system, user };
 }
 

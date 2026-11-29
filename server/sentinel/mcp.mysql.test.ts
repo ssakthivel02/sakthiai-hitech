@@ -167,6 +167,25 @@ describe.skipIf(skip)("Sentinel through the governed MCP connector path (synthet
     expect((await store.get(WS, ID))?.stopReason).not.toBe('VERIFIER_REJECTED');
   });
 
+  it('declares literal/minute semantics without rewriting actual query arguments or inventing evidence', async () => {
+    fake.handlers.search_logs = () => ({ content: [{ type: 'text', text: '[]' }] });
+    const inputs: any[] = [];
+    const model = new MockModelTransport(req => {
+      const state = JSON.parse(req.user); inputs.push(state);
+      return JSON.stringify(state.history.length
+        ? { type: 'FINAL', outcome: 'ABSTAIN', label: 'INCONCLUSIVE', summary: 'The requested literal search returned no records.', cited: [], confidence: 0, remediation_proposal: 'No change proposed' }
+        : { type: 'CALL', tool: 'logs.search', target: 'orders-db', args: { query: 'failed|error|500', window_min: 60 }, rationale: 'Read authorized diagnostics', hypotheses: [] });
+    });
+    await createSentinelInvestigateHandler({ store, mcp, enabled: () => true, config: () => ({ ...cfg(), literalQueryGuidance: true }), modelFor: () => model })(fakeCtx().ctx);
+    expect(inputs[0].tool_interfaces.latest_request).toBeNull();
+    expect(inputs[1].tool_interfaces.latest_request).toMatchObject({ status: 'NO_DATA', query_literal: 'failed|error|500', window_minutes: 60, window_milliseconds: 3600000 });
+    expect(inputs[1].history[0]).toMatchObject({ status: 'NO_DATA', records: [] });
+    const calls = fake.requests.filter(r => r.method === 'tools/call'); expect(calls).toHaveLength(1);
+    expect(calls[0]!.params.arguments).toEqual({ service: 'orders-db', q: 'failed|error|500', window: 60 });
+    const events = await store.readEvents(WS, ID); expect(verifyTrace(events, ID).ok).toBe(true);
+    expect((await store.get(WS, ID))?.status).toBe('ABSTAINED');
+  });
+
   it("completes an investigation end to end through the production connector, with provenance, audit and no secret leakage", async () => {
     const { ctx } = fakeCtx();
     const out = await createSentinelInvestigateHandler({ store, mcp, enabled: () => true, config: cfg, modelFor: () => goodModel() })(ctx) as { status: string; verified: boolean; label: string };
