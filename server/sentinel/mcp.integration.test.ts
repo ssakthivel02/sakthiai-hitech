@@ -75,6 +75,26 @@ describe.skipIf(skip)("Sentinel through the governed MCP connector path (synthet
     await store.attachTask(r.workspaceId, r.id, "22222222-2222-4222-8222-222222222222");
   });
 
+  it.each([false, true])('preserves production-handler default context and opt-in=%s through SQL and HTTP diagnostics', async enabled => {
+    const model = new MockModelTransport((_req, n) => JSON.stringify(n === 0
+      ? { type: 'CALL', tool: 'logs.search', target: 'orders-db', rationale: 'Read authorized errors', hypotheses: [] }
+      : { type: 'FINAL', outcome: 'ABSTAIN', label: 'INCONCLUSIVE', summary: 'A second diagnostic source is needed.', cited: [], confidence: 0, remediation_proposal: 'No change proposed', next_safe_steps: [] }));
+    const handler = createSentinelInvestigateHandler({ store, mcp, enabled: () => true, config: () => ({ ...cfg(), decisionContext: enabled }), modelFor: () => model });
+    const { ctx } = fakeCtx(); await handler(ctx);
+    expect(model.calls).toHaveLength(2);
+    const first = JSON.parse(model.calls[0]!.user), last = JSON.parse(model.calls[1]!.user);
+    const trace = await store.readEvents(WS, ID); expect(verifyTrace(trace, ID).ok).toBe(true);
+    const tool = trace.find(e => e.type === 'tool_result')!;
+    const result = toolResultFromEvent(tool, 0);
+    if (enabled) {
+      expect(first.decision_context.latest_result).toBeNull();
+      expect(last.decision_context.latest_result).toMatchObject({ status: 'OK', request: result.request, clean_rids: result.records.filter(r => !r.quarantined).map(r => r.rid) });
+      expect(Date.parse(last.decision_context.as_of)).toBeGreaterThanOrEqual(Date.parse(first.decision_context.as_of));
+    } else { expect(first).not.toHaveProperty('decision_context'); expect(last).not.toHaveProperty('decision_context'); }
+    expect(fake.requests.filter(r => r.method === 'tools/call')).toHaveLength(1);
+    expect((await store.get(WS, ID))?.status).toBe('ABSTAINED');
+  });
+
   it("binding validation uses the live connector service: read-only tools pass, mutation tools and foreign connectors are refused", async () => {
     await expect(validateBindingsLive(mcp, actor, bindings(connectorId))).resolves.toBeUndefined();
     const bad = [{ ...bindings(connectorId)[0]!, mcpTool: "delete_record" }];

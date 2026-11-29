@@ -13,6 +13,8 @@ export const sentinelEnabled = (env: NodeJS.ProcessEnv = process.env): boolean =
 const int = (v: string | undefined, d: number, lo: number, hi: number): number => { const n = Number(v); return Number.isInteger(n) && n >= lo && n <= hi ? n : d; };
 
 export interface SentinelRuntimeConfig {
+  /** Explicit operator qualification only; no environment flag or request payload can activate it. */
+  decisionContext?: boolean;
   /** Request JSON-object mode only when the endpoint is also explicitly enabled for it. */
   jsonMode?: boolean;
   /** wall-clock limit for one model decision */ policyTimeoutMs: number;
