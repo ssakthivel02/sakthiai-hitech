@@ -145,6 +145,28 @@ describe.skipIf(skip)("Sentinel through the governed MCP connector path (synthet
     expect(fake.requests.filter(r => r.method === "tools/call")).toHaveLength(1);
   });
 
+  it('preserves an empty JSON search result as NO_DATA through HTTP, SQL trace, model inventory and restore', async () => {
+    fake.handlers.search_logs = () => ({ content: [{ type: 'text', text: '[]' }] });
+    const inputs: any[] = [];
+    const model = new MockModelTransport(req => {
+      const state = JSON.parse(req.user); inputs.push(state);
+      return JSON.stringify(state.history.length
+        ? { type: 'FINAL', outcome: 'ABSTAIN', label: 'INCONCLUSIVE', summary: 'No diagnostic records were returned.', cited: [], confidence: 0, remediation_proposal: 'No change proposed' }
+        : { type: 'CALL', tool: 'logs.search', target: 'orders-db', rationale: 'Read authorized diagnostics', hypotheses: [] });
+    });
+    await createSentinelInvestigateHandler({ store, mcp, enabled: () => true, config: cfg, modelFor: () => model })(fakeCtx().ctx);
+    const events = await store.readEvents(WS, ID), event = events.find(e => e.type === 'tool_result')!;
+    const result = toolResultFromEvent(event, 0);
+    expect(result).toMatchObject({ status: 'NO_DATA', records: [], truncated: false });
+    expect(inputs[1].history[0]).toMatchObject({ status: 'NO_DATA', records: [] });
+    expect(inputs[1].evidence_inventory).toMatchObject({ clean_records: 0, distinct_observations: 0, tools_with_records: [], structural_minimum_met: false });
+    expect(verifyTrace(events, ID).ok).toBe(true);
+    const restored = new Broker(caseFromRecord((await store.get(WS, ID))!), { exec: () => { throw new Error('No connector call allowed on replay'); } });
+    restored.restore([result]); expect(await restored.callAsync(result.request)).toMatchObject({ status: 'NO_DATA', records: [], replayed: true });
+    expect(fake.requests.filter(r => r.method === 'tools/call')).toHaveLength(1);
+    expect((await store.get(WS, ID))?.stopReason).not.toBe('VERIFIER_REJECTED');
+  });
+
   it("completes an investigation end to end through the production connector, with provenance, audit and no secret leakage", async () => {
     const { ctx } = fakeCtx();
     const out = await createSentinelInvestigateHandler({ store, mcp, enabled: () => true, config: cfg, modelFor: () => goodModel() })(ctx) as { status: string; verified: boolean; label: string };

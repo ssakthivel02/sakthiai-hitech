@@ -38,7 +38,8 @@ function parseRecords(text: string, truncated: boolean): { records: WorldRecord[
             out.push({ ts: typeof o.ts === "string" ? o.ts : "", level: typeof o.level === "string" ? o.level.toUpperCase().slice(0, 16) : "INFO", text: o.text });
           } else if (typeof x === "string") out.push({ ts: "", level: "INFO", text: x });
         }
-        if (out.length) return finish(out);
+        // A valid empty result is no evidence. Falling through would invent an undated "[]" record.
+        if (arr.length === 0 || out.length) return finish(out);
       }
     } catch { /* not JSON: fall through to line mode */ }
   }
