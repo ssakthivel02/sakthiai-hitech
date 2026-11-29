@@ -48,7 +48,7 @@ mkdir -p -m 700 -- "$CIPHERTEXT_OUTPUT_DIR"
 
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 file="$CIPHERTEXT_OUTPUT_DIR/aiven-shared-mysql-4db-$stamp.sql.gz.age"
-partial="$file.partial.$" # Process-scoped, never delete a different run's partial.
+partial="$file.partial.$$" # Process-scoped, never delete a different run's partial.
 [[ ! -e "$file" && ! -e "$partial" ]] || fail 'Encrypted output file already exists. Refusing overwrite.'
 cleanup() { rm -f -- "$partial"; }
 trap cleanup EXIT
