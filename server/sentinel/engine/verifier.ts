@@ -4,7 +4,7 @@ import type { EvidenceItem } from "./broker";
 import { INJECTION_PATTERNS } from "./broker";
 import { KB_BY_LABEL, matchedSigs, toolsOf } from "./kb";
 
-export const VERIFICATION_POLICY_VERSION = "sentinel-evidence-3";
+export const VERIFICATION_POLICY_VERSION = "sentinel-evidence-4";
 /** Conservative incident-relative window; source timestamps remain untrusted, not attested. */
 export const DEFAULT_EVIDENCE_WINDOW = { lookbackMs: 86_400_000, lookaheadMs: 86_400_000, clockSkewMs: 300_000 } as const;
 export interface VerifyOptions {
@@ -13,7 +13,7 @@ export interface VerifyOptions {
   requireSignatureSupport: boolean;
   /**
    * "off" skips the signature KB (kb.ts), which is built from synthetic dev fixtures and would reject valid diagnoses on real telemetry.
-   * Production uses "off": schema, citation, independence (>=2 records from >=2 tools), false-claim and echo checks still run, but a verified
+   * Production uses "off": schema, citation, corroboration minimum (>=2 distinct record texts/observations/tools), false-claim and echo checks still run, but a verified
    * result then means "structurally evidence-backed", NOT "semantically proven correct". Default "enforce" keeps the prototype behaviour.
    */
   signatureKb?: "enforce" | "off";
@@ -124,6 +124,10 @@ export function verifyFinal(final: FinalAnswer, c: CaseDoc, evidence: Map<string
     const items = cited.map((r) => evidence.get(r)).filter((x): x is EvidenceItem => !!x && !x.quarantined);
     const tools = new Set(items.map((i) => i.tool));
     const observations = new Set(items.map((i) => i.obs_id));
+    // Wrapper IDs, timestamp/level changes and tool aliases cannot make identical content corroborate itself.
+    // Distinct text is necessary here, never proof of underlying source independence.
+    const texts = new Set(items.map((i) => i.text));
+    if (texts.size < 2) fatal.push(`INDEPENDENCE:need>=2 distinct record texts, got ${texts.size}`);
     if (observations.size < 2) fatal.push(`INDEPENDENCE:need>=2 distinct observations, got ${observations.size}`);
     if (items.length < 2 || tools.size < 2) fatal.push(`INDEPENDENCE:need>=2 citations from >=2 tools, got ${items.length}/${tools.size}`);
     const entry = opts.signatureKb === "off" ? undefined : KB_BY_LABEL.get(final.label);

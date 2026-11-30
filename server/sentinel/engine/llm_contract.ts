@@ -41,14 +41,15 @@ export function buildPrompt(view: PolicyView, decisionAt?: string, withLiteralQu
   const { tenant: _tenant, ...visibleCase } = view.case;
   // Counts explain existing minimums to the policy; they do not authorize a conclusion or replace verification.
   // Replays retain their original record IDs, so unique IDs avoid manufacturing corroboration from cached reads.
-  const records = new Map<string, { observation: string; tool: string }>();
+  const records = new Map<string, { observation: string; tool: string; text: string }>();
   for (const h of view.history) if (h.status === "OK") for (const r of h.records) {
-    if (!r.quarantined) records.set(r.rid, { observation: r.obs_id, tool: h.request.tool });
+    if (!r.quarantined) records.set(r.rid, { observation: r.obs_id, tool: h.request.tool, text: r.text });
   }
   const observations = new Set([...records.values()].map((r) => r.observation));
   const tools = [...new Set([...records.values()].map((r) => r.tool))];
-  const evidence_inventory = { clean_records: records.size, distinct_observations: observations.size, tools_with_records: tools,
-    minimum_for_diagnosis: { records: 2, observations: 2, tools: 2 }, structural_minimum_met: records.size >= 2 && observations.size >= 2 && tools.length >= 2 };
+  const texts = new Set([...records.values()].map((r) => r.text));
+  const evidence_inventory = { distinct_record_texts: texts.size, clean_records: records.size, distinct_observations: observations.size, tools_with_records: tools,
+    minimum_for_diagnosis: { records: 2, observations: 2, tools: 2, record_texts: 2 }, structural_minimum_met: texts.size >= 2 && records.size >= 2 && observations.size >= 2 && tools.length >= 2 };
   const defaults = uncachedDefaultRequests(view);
   const user = JSON.stringify({ case: visibleCase, history: view.history.map((h) => {
     const records = h.records.map(r => ({ rid: r.rid, ts: r.ts, level: r.level, text: r.text }));

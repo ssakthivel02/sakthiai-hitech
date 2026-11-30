@@ -243,6 +243,35 @@ describe.skipIf(skip)("Sentinel through the governed MCP connector path (synthet
     }
   });
 
+  it("rejects copied evidence through real SQL and HTTP despite distinct tool and observation IDs", async () => {
+    const source = "2026-10-01T09:55:00Z ERROR copied source observation";
+    fake.handlers.search_logs = fake.handlers.query_metrics = () => ({ content: [{ type: "text", text: source }] });
+    const model = goodModel();
+    const result = await createSentinelInvestigateHandler({ store, mcp, enabled: () => true, config: cfg, modelFor: () => model })(fakeCtx().ctx);
+    const row = (await store.get(WS, ID))!, events = await store.readEvents(WS, ID);
+    const tools = events.filter(e => e.type === "tool_result").map((e,i) => toolResultFromEvent(e,i));
+    expect(tools).toHaveLength(2); expect(new Set(tools.map(t => t.request.tool)).size).toBe(2);
+    const records = tools.flatMap(t => t.records);
+    expect(new Set(records.map(r => r.obs_id)).size).toBe(2); expect(new Set(records.map(r => r.text)).size).toBe(1);
+    expect(row).toMatchObject({ status: "ABSTAINED", verified: false, label: "INCONCLUSIVE" });
+    expect(events.some(e => e.type === "verifier_reject" && JSON.stringify(e.payload).includes("distinct record texts"))).toBe(true);
+    expect(verifyTrace(events, ID).ok).toBe(true);
+    const report = buildReport(buildView(row, events)); expect(report.conclusion?.outcome).toBe("ABSTAIN");
+    expect(JSON.stringify(report)).not.toContain(SECRET);
+    const restored = new Broker(caseFromRecord(row), { exec: () => { throw Error("No backend on restore"); } }); restored.restore(tools);
+    expect(restored.results.map(t => t.result_hash)).toEqual(tools.map(t => t.result_hash));
+    expect(fake.requests.filter(r => r.method === "tools/call")).toHaveLength(2); expect(model.calls).toHaveLength(3);
+    expect((await mcpStore.listAudit(WS,100)).filter(a => a.action === "CALL_TOOL")).toHaveLength(2);
+    expect(await mcpStore.listAudit(OTHER_WS,100)).toEqual([]);
+    const evidenceDir = process.env.SENTINEL_COPIED_EVIDENCE_DIR;
+    if (evidenceDir) {
+      const artifact = { scope: "Scripted model; real handler/SQL/HTTP; duplicate-content minimum, not source independence", source, result, investigation: row, events, report, modelInputs: model.calls,
+        diagnosticRequests: fake.requests.filter(r => r.method === "tools/call").map(({ authorization: _auth, ...request }) => request) };
+      expect(JSON.stringify(artifact)).not.toContain(SECRET);
+      writeFileSync(path.join(evidenceDir,"copied-evidence-sql.json"),JSON.stringify(artifact,null,2)+"\n",{flag:"wx"});
+    }
+  });
+
   it("completes an investigation end to end through the production connector, with provenance, audit and no secret leakage", async () => {
     const { ctx } = fakeCtx();
     const out = await createSentinelInvestigateHandler({ store, mcp, enabled: () => true, config: cfg, modelFor: () => goodModel() })(ctx) as { status: string; verified: boolean; label: string };

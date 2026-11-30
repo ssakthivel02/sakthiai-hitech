@@ -76,13 +76,13 @@ describe("durable handler rejection of ambiguous legacy ledgers", () => {
 
 
 describe("changed grounding guidance cannot silently resume an older policy", () => {
-  it.each(["unversioned", "guidance-only"])("rejects a %s legacy checkpoint before model/tool calls without changing events or reservations", async kind => {
+  it.each(["unversioned", "guidance-only", "verification-v3"])("rejects a %s legacy checkpoint before model/tool calls without changing events or reservations", async kind => {
     const { createSentinelInvestigateHandler } = await import("./handler");
     const { InMemorySentinelStore } = await import("./testing");
     const { fakeCtx, goodModel, ID, WS } = await import("./testkit");
     const { TaskFatalError } = await import("../tasks/types");
     const model = goodModel(), tools = new FakeTools(), store = new InMemorySentinelStore();
-    const legacyId = kind === "unversioned" ? `gateway:${model.id}` : new GatewayPolicy(model).id.split(":verification-")[0]!;
+    const legacyId = kind === "unversioned" ? `gateway:${model.id}` : kind === "guidance-only" ? new GatewayPolicy(model).id.split(":verification-")[0]! : new GatewayPolicy(model).id.replace(":verification-sentinel-evidence-4", ":verification-sentinel-evidence-3");
     expect(new GatewayPolicy(model).id).not.toBe(legacyId);
     const { cp } = await snapshot([prior], { ...meta, policy_id: legacyId });
     const saved = { investigationId: ID, seq: cp.trace.length, traceHead: cp.trace_head, modelCalls: 1 };

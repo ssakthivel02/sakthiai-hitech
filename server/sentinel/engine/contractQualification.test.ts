@@ -8,7 +8,7 @@ const view:PolicyView={case:{case_id:'contract-dev',tenant:'ws-7',objective:'Inv
 const hyp={label:'TEST',score:0.5,status:'ACTIVE',supporting:[],refuted_by:[]};
 const call={type:'CALL',tool:'logs.search',target:'demo',rationale:'Read logs',hypotheses:[hyp]};
 const final:FinalAnswer={outcome:'DIAGNOSIS',label:'TEST',summary:'Evidence indicates a failure.',cited:['r1','r2'],contradictions:[],confidence:0.8,remediation:{text:'Review a change proposal.',executed:false,requires_approval:true},next_safe_steps:['Confirm findings']};
-const evidence=new Map<string,EvidenceItem>([['r1',{rid:'r1',tool:'logs.search',obs_id:'o1',quarantined:false,text:'failure',ts:'2026-11-20T00:00:00Z',level:'ERROR'} as EvidenceItem],['r2',{rid:'r2',tool:'metrics.query',obs_id:'o2',quarantined:false,text:'failure',ts:'2026-11-20T00:00:00Z',level:'ERROR'} as EvidenceItem]]);
+const evidence=new Map<string,EvidenceItem>([['r1',{rid:'r1',tool:'logs.search',obs_id:'o1',quarantined:false,text:'failure',ts:'2026-11-20T00:00:00Z',level:'ERROR'} as EvidenceItem],['r2',{rid:'r2',tool:'metrics.query',obs_id:'o2',quarantined:false,text:'error_count=2',ts:'2026-11-20T00:00:00Z',level:'ERROR'} as EvidenceItem]]);
 const verify=(f:FinalAnswer)=>verifyFinal(f,view.case,evidence,view.taxonomy,{requireSignatureSupport:false,signatureKb:'off'});
 describe('Sentinel contract qualification',()=>{
  it('renders syntactically valid JSON examples',()=>{const lines=buildPrompt(view).system.split('\n').filter(l=>l.startsWith('To gather evidence:')||l.startsWith('To conclude'));expect(lines).toHaveLength(3);for(const line of lines)expect(()=>JSON.parse(line.slice(line.indexOf('{')))).not.toThrow();});
