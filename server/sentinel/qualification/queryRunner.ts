@@ -17,6 +17,7 @@ import { qualificationActionSchema } from './actionSchema';
 import { startQueryLab } from './queryLab';
 import { startRateLimitLab } from './rateLimitLab';
 import { startHostRoutingLab } from './hostRoutingLab';
+import { qualificationModelBase } from './modelEndpoint';
 
 const sha = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
 export const QUERY_QUALIFICATION_SCENARIOS = ['application-quota', 'dependency-rate-limit', 'virtual-host-routing'] as const;
@@ -33,8 +34,7 @@ export async function runQueryQualification(options: QueryQualificationOptions):
   const repo = fileURLToPath(new URL('../../../', import.meta.url));
   const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf8' }).trim();
   if (execFileSync('git', ['status', '--porcelain'], { cwd: repo, encoding: 'utf8' }).trim()) throw new Error('QUALIFICATION_REQUIRES_CLEAN_SOURCE');
-  const endpoint = new URL(process.env.LOCAL_LLM_API_URL ?? '');
-  if (!['127.0.0.1', 'localhost', '[::1]'].includes(endpoint.hostname) || endpoint.username || endpoint.password || endpoint.search || endpoint.hash || endpoint.protocol !== 'http:') throw new Error('QUALIFICATION_REQUIRES_LOOPBACK_MODEL');
+  const endpoint = qualificationModelBase(process.env.LOCAL_LLM_API_URL ?? '');
   const model = process.env.LOCAL_LLM_MODEL?.trim(); if (!model) throw new Error('QUALIFICATION_MODEL_REQUIRED');
   const sql = new URL(process.env.TEST_DATABASE_URL ?? ''); assertSafeTarget(sql);
   if (!['127.0.0.1', 'localhost', '[::1]'].includes(sql.hostname)) throw new Error('QUALIFICATION_REQUIRES_LOOPBACK_SQL');

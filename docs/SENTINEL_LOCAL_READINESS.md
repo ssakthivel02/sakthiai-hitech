@@ -30,6 +30,8 @@ A valid neutral response does not predict permitted target selection. In one rec
 
 ## Operator-only query qualification
 
+`LOCAL_LLM_API_URL` is a base URL such as `http://127.0.0.1:8897/v1`; the gateway appends `/chat/completions`. A full completion URL is rejected with `QUALIFICATION_REQUIRES_MODEL_BASE_URL` before model-property requests, evidence-directory creation or disposable SQL setup. The existing loopback-only HTTP, no-credentials/query/fragment restrictions still apply. Correct the base URL rather than retrying the same setup.
+
 `node_modules/.bin/tsx scripts/sentinel-query-qualification.ts --help` describes a separate synthetic application-quota qualification. It reuses the production gateway, worker, SQL stores and MCP connector over disposable loopback services. It does not enable a production handler or change the default prompt, parser, ledger, verifier, retry or authorization controls.
 
 Prerequisites: clean committed source, Node 22, an already installed licensed local model with a frozen sampling profile and pinned weight receipt, and an existing disposable MySQL server. Independently verify the installed weight SHA256, native runtime/version, hardware and licence before invoking; a receipt alone does not authenticate loaded weights. The caller owns native service startup and shutdown. Do not use a managed or production database.
