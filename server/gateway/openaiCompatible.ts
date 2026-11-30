@@ -60,6 +60,11 @@ export function chatCompletionsUrl(baseUrl: string): string {
   return /\/v1$/.test(trimmed) ? `${trimmed}/chat/completions` : `${trimmed}/v1/chat/completions`;
 }
 
+/** Route recognition for operator base-URL validation; never sends a request. */
+export function isChatCompletionsEndpoint(endpoint: URL): boolean {
+  return endpoint.pathname.replace(/\/+$/, "").endsWith("/chat/completions");
+}
+
 export function classifyStatus(status: number): ProviderErrorClass {
   if (status === 401 || status === 403) return "auth_failed";
   if (status === 408) return "timeout";
