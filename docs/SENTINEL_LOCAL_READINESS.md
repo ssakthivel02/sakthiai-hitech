@@ -30,6 +30,8 @@ A valid neutral response does not predict permitted target selection. In one rec
 
 ## Operator-only query qualification
 
+The source-field guidance digest is part of the model policy identity. An in-flight checkpoint made with the older instruction is rejected with `POLICY_MISMATCH` before model/tool execution; its trace and reserved call count are retained. Continue it only with its original frozen source/configuration or start a separately authorized investigation. Do not rewrite checkpoint policy IDs or reset reservations to cross this boundary. Historical completed replays retain their original evidence and policy identity.
+
 `LOCAL_LLM_API_URL` is a base URL such as `http://127.0.0.1:8897/v1`; the gateway appends `/chat/completions`. A full completion URL is rejected with `QUALIFICATION_REQUIRES_MODEL_BASE_URL` before model-property requests, evidence-directory creation or disposable SQL setup. The existing loopback-only HTTP, no-credentials/query/fragment restrictions still apply. Correct the base URL rather than retrying the same setup.
 
 `node_modules/.bin/tsx scripts/sentinel-query-qualification.ts --help` describes a separate synthetic application-quota qualification. It reuses the production gateway, worker, SQL stores and MCP connector over disposable loopback services. It does not enable a production handler or change the default prompt, parser, ledger, verifier, retry or authorization controls.

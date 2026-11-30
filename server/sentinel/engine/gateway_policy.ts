@@ -1,6 +1,6 @@
 import type { AsyncPolicy, Decision, DecisionLedgerAudit, PolicyView } from "./types";
 import type { ModelTransport } from "./model_transport";
-import { ContractError, buildPrompt, parseDecision, stripReasoning } from "./llm_contract";
+import { ContractError, buildPrompt, parseDecision, stripReasoning, SOURCE_GROUNDING_GUIDANCE } from "./llm_contract";
 import { hashOf, sha256 } from "./canon";
 import { falseActionClaimLocations } from "./verifier";
 import { BLOCKING_WARNINGS } from "./ledger";
@@ -29,7 +29,7 @@ export class GatewayPolicy implements AsyncPolicy {
   constructor(transport: ModelTransport, opts: GatewayOptions = {}) {
     this.t = transport;
     this.o = { maxModelCalls: opts.maxModelCalls ?? 40, formatRetries: opts.formatRetries ?? 1, maxResponseChars: opts.maxResponseChars ?? 20_000, maxPromptChars: opts.maxPromptChars ?? 200_000, ledgerFeedback: opts.ledgerFeedback === true, decisionContext: opts.decisionContext === true, literalQueryGuidance: opts.literalQueryGuidance === true, sharedJsonEvidence: opts.sharedJsonEvidence === true };
-    this.id = `gateway:${transport.id}${this.o.ledgerFeedback ? ":ledger-feedback-v1" : ""}${this.o.decisionContext ? ":decision-context-v1" : ""}${this.o.literalQueryGuidance ? ":literal-query-v1" : ""}${this.o.sharedJsonEvidence ? ":shared-json-v1" : ""}`;
+    this.id = `gateway:${transport.id}${this.o.ledgerFeedback ? ":ledger-feedback-v1" : ""}${this.o.decisionContext ? ":decision-context-v1" : ""}${this.o.literalQueryGuidance ? ":literal-query-v1" : ""}${this.o.sharedJsonEvidence ? ":shared-json-v1" : ""}:grounding-${sha256(SOURCE_GROUNDING_GUIDANCE).slice(0, 16)}`;
     this.note = (transport.kind === "mock" ? "LLM-contract policy over a MOCK transport: replies are scripted by the caller; this is NOT model reasoning." : `LLM policy via ${transport.kind} transport ${transport.id}`) + (this.o.ledgerFeedback ? "; opt-in bounded ledger feedback (not semantic verification)" : "") + (this.o.decisionContext ? "; opt-in server decision context (not semantic verification)" : "") + (this.o.literalQueryGuidance ? "; opt-in literal query/minute declaration (not connector attestation)" : "") + (this.o.sharedJsonEvidence ? "; opt-in lossless JSON evidence presentation" : "");
   }
 

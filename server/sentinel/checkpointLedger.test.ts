@@ -5,6 +5,7 @@ import { CheckpointError, type Checkpoint } from "./engine/checkpoint";
 import { caseFromRecord } from "./caseDoc";
 import { FakeTools, newRow } from "./testkit";
 import { DEFAULT_TAXONOMY } from "./taxonomy";
+import { GatewayPolicy } from "./engine/gateway_policy";
 import { checkpointFromEvents } from "./replay";
 import type { Hypothesis } from "./engine/types";
 const meta = { policy_id: "checkpoint-ledger-control", policy_kind: "llm", taxonomy: { ...DEFAULT_TAXONOMY }, strictLedger: true,
@@ -59,7 +60,7 @@ describe("durable handler rejection of ambiguous legacy ledgers", () => {
     const { fakeCtx, goodModel, ID, WS } = await import("./testkit");
     const { TaskFatalError } = await import("../tasks/types");
     const model = goodModel(), tools = new FakeTools(), store = new InMemorySentinelStore();
-    const { cp } = await snapshot([prior, { ...prior, status: "REJECTED" }], { ...meta, policy_id: `gateway:${model.id}` });
+    const { cp } = await snapshot([prior, { ...prior, status: "REJECTED" }], { ...meta, policy_id: new GatewayPolicy(model).id });
     const { ctx, state } = fakeCtx({ checkpoint: { investigationId: ID, seq: cp.trace.length, traceHead: cp.trace_head, modelCalls: 1 } });
     await store.create(newRow()); await store.attachTask(WS, ID, ctx.task.id); await store.appendEvents(WS, ID, cp.trace);
     const handler = createSentinelInvestigateHandler({ store, enabled: () => true,
@@ -73,6 +74,29 @@ describe("durable handler rejection of ambiguous legacy ledgers", () => {
   });
 });
 
+
+describe("changed grounding guidance cannot silently resume an older policy", () => {
+  it("rejects an unversioned legacy checkpoint before model/tool calls without changing events or reservations", async () => {
+    const { createSentinelInvestigateHandler } = await import("./handler");
+    const { InMemorySentinelStore } = await import("./testing");
+    const { fakeCtx, goodModel, ID, WS } = await import("./testkit");
+    const { TaskFatalError } = await import("../tasks/types");
+    const model = goodModel(), tools = new FakeTools(), store = new InMemorySentinelStore();
+    const legacyId = `gateway:${model.id}`;
+    expect(new GatewayPolicy(model).id).not.toBe(legacyId);
+    const { cp } = await snapshot([prior], { ...meta, policy_id: legacyId });
+    const saved = { investigationId: ID, seq: cp.trace.length, traceHead: cp.trace_head, modelCalls: 1 };
+    const { ctx, state } = fakeCtx({ checkpoint: saved });
+    await store.create(newRow()); await store.attachTask(WS, ID, ctx.task.id); await store.appendEvents(WS, ID, cp.trace);
+    const handler = createSentinelInvestigateHandler({ store, enabled: () => true,
+      config: () => ({ policyTimeoutMs: 1000, toolAttemptTimeoutMs: 1000, maxModelCalls: 4, formatRetries: 1, cancelPollMs: 10 }),
+      transportFor: () => tools, modelFor: () => model });
+    let error: unknown; try { await handler(ctx); } catch (e) { error = e; }
+    expect(error).toBeInstanceOf(TaskFatalError); expect((error as Error).message).toContain("POLICY_MISMATCH");
+    expect(model.calls).toHaveLength(0); expect(tools.calls).toHaveLength(0); expect(state.checkpoints).toBe(0);
+    expect(ctx.checkpoint).toEqual(saved); expect(await store.readEvents(WS, ID)).toEqual(cp.trace);
+  });
+});
 
 describe("checkpoint counters do not contradict recorded progress", () => {
   it("does not refund an already-recorded decision step", async () => {

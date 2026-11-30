@@ -4,6 +4,9 @@ import { decisionContext } from "./decision_context";
 import { literalQueryGuidance } from "./literal_query_guidance";
 import { encodeSharedJsonEvidence } from "./shared_json_evidence";
 
+/** Also bound into the policy identity so older checkpoints cannot silently adopt this instruction. */
+export const SOURCE_GROUNDING_GUIDANCE = "In summary, quote cited fields and values without swapping their roles. Observed state does not establish who changed it or when. Propose future changes for approval only, naming current and proposed field values; never propose the current value as a change.";
+
 /**
  * Contract for a FUTURE model-backed policy. Nothing here calls a model. It defines (a) what the model is shown and
  * (b) the only JSON it may answer with. The harness, not the model, sets remediation.executed=false / requires_approval=true.
@@ -27,7 +30,7 @@ export function buildPrompt(view: PolicyView, decisionAt?: string, withLiteralQu
     "A changed leading hypothesis needs a record from the latest tool call in supporting for the new leader or refuted_by for the old REJECTED leader. Cite only history rids.",
     "Review hypotheses after each tool result, while its clean rids are new_evidence. Update justified support/leader changes before another CALL, not after freshness expires. Never change leaders or raise confidence without evidence.",
     "Never state that any action was performed. You cannot perform actions.",
-    "Attribute configuration/history to cited sources as observed states with uncertainty, never completed actions. Only propose future changes for human approval.",
+    SOURCE_GROUNDING_GUIDANCE,
     "LABELS (use exactly these identifiers; INCONCLUSIVE only with ABSTAIN):",
     ...Object.entries(view.taxonomy).map(([k, v]) => `- ${k}: ${v}`),
     ...(decisionAt === undefined ? [] : ["decision_context is a server-time snapshot and structural recap, not diagnostic truth. Relative tool windows advance during inference; use the documented connector semantics. NO_DATA applies only to that request: inspect the latest result and all history before claiming evidence is absent. Listed uncached_default_requests are complete default requests; do not invent mandatory arguments. Missing tool types in evidence_inventory require further authorized evidence or abstention, never assumed corroboration."]),
