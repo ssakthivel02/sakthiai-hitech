@@ -18,6 +18,7 @@ import path from "node:path";
 import { buildView } from "./view";
 import { MockModelTransport } from "./engine/model_transport";
 import { decodeSharedJsonEvidence } from './engine/shared_json_evidence';
+import { VERIFICATION_POLICY_VERSION } from './engine/verifier';
 import { ID, OTHER_WS, WS, fakeCtx, goodModel, hyp, newRow, ridsIn } from "./testkit";
 import type { DiagnosticBinding } from "./types";
 
@@ -209,6 +210,37 @@ describe.skipIf(skip)("Sentinel through the governed MCP connector path (synthet
     expect(restored.results[0]!.result_hash).toBe(result.result_hash); expect(restored.results[0]!.records).toEqual(result.records);
     const report = buildReport(buildView((await store.get(WS, ID))!, events));
     expect(JSON.stringify(report)).toContain('probe-7'); expect(fake.requests.filter(r => r.method === 'tools/call')).toHaveLength(1);
+  });
+
+  it('retains exact cited JSON decimals through HTTP, SQL, output protection, report and broker restore', async () => {
+    const source = '{"fill_ratio":0.3500}';
+    fake.handlers.query_metrics = () => ({ content: [{ type: 'text', text: JSON.stringify([{ ts: '2026-10-01T09:59:00Z', level: 'INFO', text: source }]) }] });
+    const model = new MockModelTransport(req => {
+      const state = JSON.parse(req.user);
+      return JSON.stringify(state.history.length
+        ? { type: 'FINAL', outcome: 'ABSTAIN', label: 'INCONCLUSIVE', summary: 'Observed fill_ratio=0.3500; endpoint https://outside.invalid/0.3500 remains unverified.', cited: ridsIn(req.user), confidence: 0.2, remediation_proposal: 'No change proposed', next_safe_steps: ['Collect an independent observation of fill_ratio=0.3500.'] }
+        : { type: 'CALL', tool: 'metrics.query', target: 'db-1', rationale: 'Read authorized metrics', hypotheses: [] });
+    });
+    await createSentinelInvestigateHandler({ store, mcp, enabled: () => true, config: cfg, modelFor: () => model })(fakeCtx().ctx);
+    const row = (await store.get(WS, ID))!, events = await store.readEvents(WS, ID), result = toolResultFromEvent(events.find(e => e.type === 'tool_result')!, 0);
+    expect(row.status).toBe('ABSTAINED'); expect(verifyTrace(events, ID).ok).toBe(true); expect(result.records[0]!.text).toBe(source);
+    const report = buildReport(buildView(row, events));
+    expect(report.conclusion?.summary).toBe('Observed fill_ratio=0.3500; endpoint [REDACTED-URL] remains unverified.');
+    expect(report.citations[0]!.text).toBe(source); expect(report.nextSafeSteps).toEqual(['Collect an independent observation of fill_ratio=0.3500.']);
+    expect(report.verification?.semanticValidation).toBe('NOT_PERFORMED'); expect(JSON.stringify(report)).not.toContain(SECRET);
+    expect(renderHtml(report)).toContain('fill_ratio=0.3500'); expect(renderMarkdown(report)).toContain('fill_ratio=0.3500');
+    const start = events.find(e => e.type === 'run_start')!.payload as { policy_id: string; verification_policy: string };
+    expect(start.verification_policy).toBe(VERIFICATION_POLICY_VERSION); expect(start.policy_id.endsWith(':verification-' + VERIFICATION_POLICY_VERSION)).toBe(true);
+    const restored = new Broker(caseFromRecord(row), { exec: () => { throw new Error('No call allowed on restore'); } }); restored.restore([result]);
+    expect(restored.results[0]!.result_hash).toBe(result.result_hash); expect((await restored.callAsync(result.request)).records[0]!.text).toBe(source);
+    expect(fake.requests.filter(r => r.method === 'tools/call')).toHaveLength(1); expect(model.calls).toHaveLength(2);
+    const evidenceDir = process.env.SENTINEL_NUMERIC_EVIDENCE_DIR;
+    if (evidenceDir) {
+      const artifact = { scope: 'Scripted model, real handler/SQL/HTTP connector; numeric output fidelity, not AI accuracy', sourceText: source, modelInputs: model.calls, investigation: row, events, report, toolResult: result,
+        diagnosticRequests: fake.requests.filter(r => r.method === 'tools/call').map(({ authorization: _authorization, ...request }) => request) };
+      expect(JSON.stringify(artifact)).not.toContain(SECRET);
+      writeFileSync(path.join(evidenceDir, 'numeric-source-sql.json'), JSON.stringify(artifact, null, 2) + '\n', { flag: 'wx' });
+    }
   });
 
   it("completes an investigation end to end through the production connector, with provenance, audit and no secret leakage", async () => {

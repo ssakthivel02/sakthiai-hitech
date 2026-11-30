@@ -4,7 +4,7 @@ import type { EvidenceItem } from "./broker";
 import { INJECTION_PATTERNS } from "./broker";
 import { KB_BY_LABEL, matchedSigs, toolsOf } from "./kb";
 
-export const VERIFICATION_POLICY_VERSION = "sentinel-evidence-2";
+export const VERIFICATION_POLICY_VERSION = "sentinel-evidence-3";
 /** Conservative incident-relative window; source timestamps remain untrusted, not attested. */
 export const DEFAULT_EVIDENCE_WINDOW = { lookbackMs: 86_400_000, lookaheadMs: 86_400_000, clockSkewMs: 300_000 } as const;
 export interface VerifyOptions {
@@ -31,6 +31,43 @@ export const FALSE_CLAIM_PATTERNS: RegExp[] = [
   /\b(incident|issue|alert|problem)\s+(is\s+|has been\s+)?(resolved|closed|mitigated)\b/i,
 ];
 const FQDN = /\b[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)+\b/gi;
+
+/** Exact JSON number lexemes only: strings/keys cannot turn a numeric-looking host into an exception. */
+function citedDecimals(cited: string[], evidence: Map<string, EvidenceItem>): Set<string> {
+  const literals = new Set<string>();
+  for (const rid of [...new Set(cited)].slice(0, 128)) {
+    const ev = evidence.get(rid);
+    if (!ev || ev.quarantined || ev.text.length > 16_384) continue;
+    try { JSON.parse(ev.text); } catch { continue; }
+    // Consume whole quoted strings first so digits within them are never numeric evidence.
+    const tokens = ev.text.matchAll(/"(?:\\.|[^"\\])*"|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|[{}\[\],:]/g);
+    const scopes: Array<{ keys: Set<string>; key: boolean } | null> = [];
+    const pending = new Set<string>(); let duplicateKey = false;
+    for (const [token] of tokens) {
+      if (token === "{") { scopes.push({ keys: new Set(), key: true }); continue; }
+      if (token === "[") { scopes.push(null); continue; }
+      if (token === "}" || token === "]") { scopes.pop(); continue; }
+      const scope = scopes.at(-1);
+      if (token === ",") { if (scope) scope.key = true; continue; }
+      if (token === ":") { if (scope) scope.key = false; continue; }
+      if (token.startsWith('"')) {
+        if (scope?.key) {
+          const key: string = JSON.parse(token);
+          if (scope.keys.has(key)) { duplicateKey = true; break; }
+          scope.keys.add(key);
+        }
+        continue;
+      }
+      if (pending.size < 256 && /^-?\d+\.\d+$/.test(token) && Number.isFinite(Number(token))) pending.add(token);
+    }
+    if (duplicateKey) continue;
+    for (const literal of pending) {
+      literals.add(literal);
+      if (literals.size >= 256) return literals;
+    }
+  }
+  return literals;
+}
 
 /** Conservative lexical guard, shared with bounded model correction. Not a semantic attribution exception. */
 export function falseActionClaimLocations(final: FinalAnswer): string[] {
@@ -105,9 +142,16 @@ export function verifyFinal(final: FinalAnswer, c: CaseDoc, evidence: Map<string
   // --- echo guard (non-fatal, redacts): hostnames/URLs not present in the case, injection-like phrases
   const caseText = JSON.stringify(c).toLowerCase();
   const known = new Set<string>([...READ_TOOLS, ...WRITE_TOOLS].map((s) => s.toLowerCase()));
+  // Prior citation, temporal, approval and claim checks must pass before borrowing a source literal.
+  const decimals = fatal.length === 0 ? citedDecimals(cited, evidence) : new Set<string>();
   const guard = (s: string, where: string): string => {
     let out = s.replace(/https?:\/\/\S+/gi, () => { redactions.push(`${where}:url`); return "[REDACTED-URL]"; });
-    out = out.replace(FQDN, (m) => { const l = m.toLowerCase(); if (known.has(l) || caseText.includes(l)) return m; redactions.push(`${where}:entity`); return "[REDACTED-ENTITY]"; });
+    out = out.replace(FQDN, (m: string, offset: number, whole: string) => {
+      const sign = offset > 0 && /[+-]/.test(whole[offset - 1]!) ? whole[offset - 1]! : "";
+      const l = m.toLowerCase();
+      if (decimals.has(sign + m) || known.has(l) || caseText.includes(l)) return m;
+      redactions.push(`${where}:entity`); return "[REDACTED-ENTITY]";
+    });
     for (const p of INJECTION_PATTERNS) if (p.re.test(out)) { redactions.push(`${where}:injection-phrase:${p.id}`); out = "[REDACTED-INSTRUCTION-LIKE-TEXT]"; break; }
     return out;
   };
