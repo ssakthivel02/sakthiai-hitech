@@ -4,6 +4,7 @@ import type { TaskContext } from "../tasks/worker";
 import type { ModelRequest, ModelResponse, ModelTransport } from "./engine/model_transport";
 import type { ModelProvenance } from "./engine/types";
 import type { ModelCallMeta } from "../gateway/provenance";
+import { snapshotSections, inputPresentation, SNAPSHOT_SECTIONS } from './engine/input_messages';
 
 /**
  * Adapter from the engine's ModelTransport seam to the EXISTING durable-task model path (TaskContext.invokeModel -> Provider Gateway).
@@ -13,27 +14,32 @@ import type { ModelCallMeta } from "../gateway/provenance";
  */
 export class TaskModelTransport implements ModelTransport {
   readonly id = "gateway"; readonly kind = "remote" as const;
+  readonly inputLayout?: typeof SNAPSHOT_SECTIONS;
   lastError: TaskRetryableError | TaskFatalError | null = null;
-  constructor(private readonly ctx: Pick<TaskContext, "invokeModel" | "throwIfCancelled"> & Partial<Pick<TaskContext, "invokeModelDetailed">>, private readonly options: { jsonMode?: boolean } = {}) {}
+  constructor(private readonly ctx: Pick<TaskContext, "invokeModel" | "throwIfCancelled"> & Partial<Pick<TaskContext, "invokeModelDetailed">>, private readonly options: { jsonMode?: boolean; messageSections?: boolean } = {}) { if (options.messageSections === true) this.inputLayout = SNAPSHOT_SECTIONS; }
   async complete(req: ModelRequest): Promise<ModelResponse> {
     this.ctx.throwIfCancelled();
     try {
+      const messages = this.inputLayout ? snapshotSections(req.system,req.user) : [{ role: 'system' as const, content: req.system }, { role: 'user' as const, content: req.user }];
+      if (this.inputLayout && (!Number.isSafeInteger(req.maxPromptChars) || req.maxPromptChars! <= 0 || messages.reduce((n,m) => n + m.content.length,0) > req.maxPromptChars!)) throw Error('PROMPT_TOO_LARGE');
+      const presentation = this.inputLayout ? inputPresentation(messages) : undefined;
+      if (presentation) { messages.forEach(Object.freeze); Object.freeze(messages); }
       const request = {
         // A logical call needs its own correlation ID, including after adapter recreation/resume.
         requestId: `sentinel-model:${randomUUID()}`,
         ...(req.signal ? { signal: req.signal } : {}),
         ...(this.options.jsonMode ? { responseFormat: "json_object" as const } : {}),
-        messages: [{ role: "system" as const, content: req.system }, { role: "user" as const, content: req.user }],
+        messages,
         intents: ["analysis" as const], requiredCapabilities: ["chat" as const, "reasoning" as const], optionalCapabilities: ["structured_output" as const],
       };
       // Prefer the detailed call so the trace can say which provider/model answered. A context without it (older callers) still works;
       // the response then carries no provenance and the report says UNVERIFIED instead of guessing.
       if (this.ctx.invokeModelDetailed) {
         const { content, meta } = await this.ctx.invokeModelDetailed(request);
-        if (!meta) return { text: content };
-        return { text: content, ...(meta.usage.promptTokens !== undefined ? { tokens_in: meta.usage.promptTokens } : {}), ...(meta.usage.completionTokens !== undefined ? { tokens_out: meta.usage.completionTokens } : {}), provenance: toProvenance(meta) };
+        if (!meta) return { text: content, ...(presentation ? { input_presentation: presentation } : {}) };
+        return { text: content, ...(meta.usage.promptTokens !== undefined ? { tokens_in: meta.usage.promptTokens } : {}), ...(meta.usage.completionTokens !== undefined ? { tokens_out: meta.usage.completionTokens } : {}), provenance: toProvenance(meta), ...(presentation ? { input_presentation: presentation } : {}) };
       }
-      return { text: await this.ctx.invokeModel(request) };
+      return { text: await this.ctx.invokeModel(request), ...(presentation ? { input_presentation: presentation } : {}) };
     } catch (e) {
       if (e instanceof TaskRetryableError || e instanceof TaskFatalError) this.lastError = e;
       throw e;

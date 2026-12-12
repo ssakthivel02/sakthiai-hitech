@@ -114,6 +114,7 @@ export function createSentinelInvestigateHandler(deps: SentinelHandlerDeps): Tas
     const underlying: ProviderModel = deps.modelFor?.(ctx) ?? new TaskModelTransport(ctx, { jsonMode: cfg.jsonMode });
     const model: ProviderModel = {
       id: underlying.id, kind: underlying.kind,
+      ...(underlying.inputLayout ? { inputLayout: underlying.inputLayout } : {}),
       get lastError() { return underlying.lastError; },
       complete: async (request) => {
         try {

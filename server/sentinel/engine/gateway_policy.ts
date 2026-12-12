@@ -4,6 +4,7 @@ import { ContractError, buildPrompt, parseDecision, stripReasoning, SOURCE_GROUN
 import { hashOf, sha256 } from "./canon";
 import { falseActionClaimLocations, VERIFICATION_POLICY_VERSION } from "./verifier";
 import { BLOCKING_WARNINGS } from "./ledger";
+import { snapshotSections, inputPresentation, parseInputPresentation, SNAPSHOT_SECTIONS } from "./input_messages";
 import type { ModelMeta } from "./types";
 
 export interface GatewayOptions {
@@ -27,9 +28,10 @@ export class GatewayPolicy implements AsyncPolicy {
   modelCalls = 0; tokensIn = 0; tokensOut = 0;
   private readonly t: ModelTransport; private readonly o: Required<GatewayOptions>;
   constructor(transport: ModelTransport, opts: GatewayOptions = {}) {
+    if (transport.inputLayout !== undefined && transport.inputLayout !== SNAPSHOT_SECTIONS) throw Error("MODEL_INPUT_LAYOUT_UNSUPPORTED");
     this.t = transport;
     this.o = { maxModelCalls: opts.maxModelCalls ?? 40, formatRetries: opts.formatRetries ?? 1, maxResponseChars: opts.maxResponseChars ?? 20_000, maxPromptChars: opts.maxPromptChars ?? 200_000, ledgerFeedback: opts.ledgerFeedback === true, decisionContext: opts.decisionContext === true, literalQueryGuidance: opts.literalQueryGuidance === true, sharedJsonEvidence: opts.sharedJsonEvidence === true };
-    this.id = `gateway:${transport.id}${this.o.ledgerFeedback ? ":ledger-feedback-v1" : ""}${this.o.decisionContext ? ":decision-context-v1" : ""}${this.o.literalQueryGuidance ? ":literal-query-v1" : ""}${this.o.sharedJsonEvidence ? ":shared-json-v1" : ""}:grounding-${sha256(SOURCE_GROUNDING_GUIDANCE).slice(0, 16)}:verification-${VERIFICATION_POLICY_VERSION}`;
+    this.id = `gateway:${transport.id}${transport.inputLayout ? ":" + transport.inputLayout : ""}${this.o.ledgerFeedback ? ":ledger-feedback-v1" : ""}${this.o.decisionContext ? ":decision-context-v1" : ""}${this.o.literalQueryGuidance ? ":literal-query-v1" : ""}${this.o.sharedJsonEvidence ? ":shared-json-v1" : ""}:grounding-${sha256(SOURCE_GROUNDING_GUIDANCE).slice(0, 16)}:verification-${VERIFICATION_POLICY_VERSION}`;
     this.note = (transport.kind === "mock" ? "LLM-contract policy over a MOCK transport: replies are scripted by the caller; this is NOT model reasoning." : `LLM policy via ${transport.kind} transport ${transport.id}`) + (this.o.ledgerFeedback ? "; opt-in bounded ledger feedback (not semantic verification)" : "") + (this.o.decisionContext ? "; opt-in server decision context (not semantic verification)" : "") + (this.o.literalQueryGuidance ? "; opt-in literal query/minute declaration (not connector attestation)" : "") + (this.o.sharedJsonEvidence ? "; opt-in lossless JSON evidence presentation" : "");
   }
 
@@ -44,11 +46,16 @@ export class GatewayPolicy implements AsyncPolicy {
       // Retry feedback also consumes prompt space. Reject before reserving another model call.
       if (base.system.length + user.length > this.o.maxPromptChars) throw new Error("PROMPT_TOO_LARGE");
       if (this.modelCalls >= this.o.maxModelCalls) throw new Error("MODEL_CALL_BUDGET_EXHAUSTED");
+      const messages = this.t.inputLayout ? snapshotSections(base.system,user) : undefined;
+      if (messages && messages.reduce((n,m) => n + m.content.length,0) > this.o.maxPromptChars) throw Error("PROMPT_TOO_LARGE");
+      const expectedPresentation = messages ? inputPresentation(messages) : undefined;
       this.modelCalls++;
-      const res = await this.t.complete({ system: base.system, user, attempt, ...(signal ? { signal } : {}) });
+      const res = await this.t.complete({ system: base.system, user, attempt, ...(signal ? { signal } : {}), ...(messages ? { maxPromptChars: this.o.maxPromptChars } : {}) });
       this.tokensIn += res.tokens_in ?? 0; this.tokensOut += res.tokens_out ?? 0;
       // A transport may ignore cancellation and return late. Account for the spent call, but never continue it.
       if (signal?.aborted) throw signal.reason ?? new Error("MODEL_CALL_ABORTED");
+      const presentation = parseInputPresentation(res.input_presentation);
+      if (expectedPresentation ? !presentation || hashOf(presentation) !== hashOf(expectedPresentation) : res.input_presentation !== undefined) throw Error("MODEL_INPUT_PRESENTATION_INVALID");
       try {
         if (typeof res.text !== "string") throw new ContractError("reply is not text");
         if (res.text.length > this.o.maxResponseChars) throw new ContractError("reply too long");
@@ -71,11 +78,11 @@ export class GatewayPolicy implements AsyncPolicy {
           if (!Array.isArray(codes) || codes.some(code => !BLOCKING_WARNINGS.includes(code))) throw new Error("LEDGER_AUDIT_INVALID");
           if (codes.length) throw new ContractError(`ledger consistency: ${codes[0]}`);
         }
-        return { ...d, model_meta: { reasoning_chars: stripReasoning(res.text).reasoning_chars, prompt_sha256: sha256(base.system + "\n" + user), response_sha256: sha256(res.text), attempt, model_calls: this.modelCalls, ...(rejections.length ? { contract_rejections: rejections.slice() } : {}), ...(res.tokens_in !== undefined ? { tokens_in: res.tokens_in } : {}), ...(res.tokens_out !== undefined ? { tokens_out: res.tokens_out } : {}), transport: this.t.kind, ...(res.provenance ? { provenance: res.provenance } : {}) } };
+        return { ...d, model_meta: { reasoning_chars: stripReasoning(res.text).reasoning_chars, prompt_sha256: sha256(base.system + "\n" + user), response_sha256: sha256(res.text), attempt, model_calls: this.modelCalls, ...(rejections.length ? { contract_rejections: rejections.slice() } : {}), ...(res.tokens_in !== undefined ? { tokens_in: res.tokens_in } : {}), ...(res.tokens_out !== undefined ? { tokens_out: res.tokens_out } : {}), transport: this.t.kind, ...(presentation ? { input_presentation: presentation } : {}), ...(res.provenance ? { provenance: res.provenance } : {}) } };
       } catch (e) {
         if (!(e instanceof ContractError)) throw e;
         lastReason = e.message.replace(/[^\w :.\-]/g, "?").slice(0, 80);       // reason text is ours, never the model's reply
-        if (typeof res.text === "string") rejections.push({ attempt, reason: lastReason, prompt_sha256: sha256(base.system + "\n" + user), response_sha256: sha256(res.text) });
+        if (typeof res.text === "string") rejections.push({ attempt, reason: lastReason, prompt_sha256: sha256(base.system + "\n" + user), response_sha256: sha256(res.text), ...(presentation ? { input_presentation: presentation } : {}) });
         user = base.user + `\n\nYour previous reply was rejected by the decision validator (${lastReason}). Reply with exactly one valid JSON object and nothing else.`;
       }
     }

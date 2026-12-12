@@ -1,3 +1,4 @@
+import { parseInputPresentation } from './engine/input_messages';
 import { verifyChain, verifyTrace } from "./engine/trace";
 import type { TraceEvent } from "./engine/trace";
 import type { RevisionEvent } from "./engine/ledger";
@@ -16,7 +17,7 @@ export interface ToolCallView {
   status: "PENDING" | CallStatus; denyReason: string | null; error: string | null; attempts: number; replayed: boolean; durationMs: number;
   truncated: boolean | null; sourceSystem: string | null; recordCount: number; quarantinedCount: number; rids: string[];
 }
-export interface DecisionView { step: number; type: "CALL" | "FINAL"; rationale: string | null; request: ToolRequest | null; hypotheses: Hypothesis[]; model: { attempt: number; modelCalls: number; reasoningChars: number | null; transport: string; provenance: ModelProvenanceView | null; tokensIn: number | null; tokensOut: number | null } | null }
+export interface DecisionView { step: number; type: "CALL" | "FINAL"; rationale: string | null; request: ToolRequest | null; hypotheses: Hypothesis[]; model: { attempt: number; modelCalls: number; reasoningChars: number | null; transport: string; provenance: ModelProvenanceView | null; tokensIn: number | null; tokensOut: number | null; inputPresentation?: { layout: string; messagesSha256: string; messageCount: number } } | null }
 export interface ModelProvenanceView { providerId: string; modelId: string; profileId: string; providerKind: string; billingMode: string; configSource: string; usageSource: string; latencyMs: number; runtimeClass: string | null; endpointProfile: string | null; invokedAt: string | null; correlationId: string | null; verification: string | null; fallbackOccurred: boolean | null; cost: { amount: number; unit: string; estimated: boolean } | null }
 /**
  * Which model produced the decisions in this investigation, as REPORTED by the SakthiAI Provider Gateway and stored in the trace.
@@ -124,7 +125,7 @@ export function buildView(row: InvestigationRecord, events: StoredEvent[]): Inve
         step = Math.max(step, Number(p.step) || 0);
         const hyps = arr<Hypothesis>(p.hypotheses);
         const d: DecisionView = { step: Number(p.step) || 0, type: p.type === "FINAL" ? "FINAL" : "CALL", rationale: typeof p.rationale === "string" ? p.rationale : null, request: p.request ?? null, hypotheses: hyps,
-          model: p.model_meta ? { attempt: Number(p.model_meta.attempt) || 0, modelCalls: Number(p.model_meta.model_calls) || 0, reasoningChars: p.model_meta.reasoning_chars ?? null, transport: String(p.model_meta.transport ?? ""), provenance: parseProvenance(p.model_meta.provenance), tokensIn: numOrNull(p.model_meta.tokens_in), tokensOut: numOrNull(p.model_meta.tokens_out) } : null };
+          model: p.model_meta ? { attempt: Number(p.model_meta.attempt) || 0, modelCalls: Number(p.model_meta.model_calls) || 0, reasoningChars: p.model_meta.reasoning_chars ?? null, transport: String(p.model_meta.transport ?? ""), provenance: parseProvenance(p.model_meta.provenance), tokensIn: numOrNull(p.model_meta.tokens_in), tokensOut: numOrNull(p.model_meta.tokens_out), ...(parseInputPresentation(p.model_meta.input_presentation) ? { inputPresentation: { layout: p.model_meta.input_presentation.layout, messagesSha256: p.model_meta.input_presentation.messages_sha256, messageCount: p.model_meta.input_presentation.message_count } } : {}) } : null };
         decisions.push(d);
         timeline.push({ seq: e.seq, kind: e.type, tone: "info", step: d.step,
           label: d.type === "CALL" ? `Requested ${d.request?.tool ?? "tool"} on ${d.request?.target ?? "?"}` : "Proposed a conclusion", detail: d.rationale ? trunc(d.rationale, 240) : null });
