@@ -79,7 +79,7 @@ export async function runQueryQualification(options: QueryQualificationOptions):
     input.bindings = [{ tool: 'logs.search', connectorId: connector.id, mcpTool: 'search_request_logs', targetParam: 'target', queryParam: 'q', windowParam: 'window' }, { tool: diagnosticTool, connectorId: connector.id, mcpTool: diagnosticMcpTool, targetParam: 'target' }]; save('agent-input-with-bindings.json', input);
     const gateway = buildGatewayFromEnv(env); mkdirSync(path.join(out, 'preflight'));
     const ready = await qualifyLocalSentinelModel(gateway, { workspaceId: input.workspaceId, jsonMode: true, record: event => { appendFileSync(path.join(out, 'preflight/events.jsonl'), JSON.stringify(event) + '\n'); } }); save('preflight/result.json', ready);
-    if (!ready.ready) { save('blocked.json', { reason: 'READINESS_FAILED', noIncidentStarted: true }); return; }
+    if (!ready.ready) { save('blocked.json', { reason: 'READINESS_FAILED', noIncidentStarted: true }); throw new Error('QUALIFICATION_READINESS_FAILED'); }
     const store = new MysqlSentinelStore(async () => db), tasks = new MysqlTaskStore(async () => db); await store.create(input);
     const queued = await tasks.create({ workspaceId: input.workspaceId, type: 'sentinel.investigate', input: { investigationId: input.id }, maxAttempts: 1 }); await store.attachTask(input.workspaceId, input.id, queued.task.id);
     let calls = 0;
