@@ -53,7 +53,12 @@ export async function startFakeMcp(): Promise<FakeMcp> {
         case "tools/list": return reply({ tools: fake.tools });
         case "resources/list": return fake.noResources ? reply(undefined, { code: -32601, message: "Method not found" }) : reply({ resources: fake.resources });
         case "resources/read": { const c = fake.contents[body.params?.uri]; return c ? reply({ contents: c }) : reply(undefined, { code: -32002, message: "Resource not found" }); }
-        case "tools/call": { const h = fake.handlers[body.params?.name]; return h ? reply(h(body.params.arguments ?? {})) : reply(undefined, { code: -32602, message: "Unknown tool" }); }
+        case "tools/call": {
+          const h = fake.handlers[body.params?.name];
+          if (!h) return reply(undefined, { code: -32602, message: "Unknown tool" });
+          try { return reply(await h(body.params.arguments ?? {})); }
+          catch { return reply(undefined, { code: -32603, message: "Synthetic diagnostic handler failed" }); }
+        }
         default: return reply(undefined, { code: -32601, message: "Method not found" });
       }
     });
