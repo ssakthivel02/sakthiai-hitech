@@ -31,8 +31,17 @@ function setup() {
     writeFileSync(path, ["#!/usr/bin/env bash", "set -euo pipefail", ...lines, ""].join("\n"), { mode: 0o700 });
     chmodSync(path, 0o700);
   };
+  // Mirrors REAL clients: MySQL 8.0.46 mysqldump does not advertise --no-login-paths and exits
+  // "unknown option" if given it, so the mock must reject it unless MOCK_HELP_HAS_NLP=YES.
   executable("mysqldump", [
-    '[[ "$1" == "--defaults-file=$MYSQL_CLIENT_CNF" && "$2" == "--no-login-paths" ]] || exit 86',
+    'if [[ "${1:-}" == "--help" ]]; then',
+    '  echo "  --defaults-file=#   Only read default options from the given file #."',
+    '  [[ "${MOCK_HELP_HAS_NLP:-NO}" == "YES" ]] && echo "  --no-login-paths    Skip login path file."',
+    "  exit 0",
+    "fi",
+    '[[ "$1" == "--defaults-file=$MYSQL_CLIENT_CNF" ]] || exit 86',
+    '[[ "${MYSQL_TEST_LOGIN_FILE:-}" == "/dev/null" ]] || exit 89',
+    'for a in "$@"; do if [[ "$a" == "--no-login-paths" && "${MOCK_HELP_HAS_NLP:-NO}" != "YES" ]]; then echo "mysqldump: [ERROR] unknown option \'--no-login-paths\'." >&2; exit 2; fi; done',
     'printf "%s\\n" "$*" > "$MOCK_ARGS_FILE"',
     "printf 'OFFLINE_SQL_FIXTURE_ONLY\\n'",
   ]);
@@ -144,10 +153,21 @@ describe("shared Aiven export helper — offline mock commands only", () => {
     }
   });
 
-  it("uses an exclusive option file and suppresses login paths", () => {
+  it("uses an exclusive option file and isolates login paths on clients without --no-login-paths (8.0.46 behaviour)", () => {
     const source = readFileSync(script, "utf8");
-    expect(source).toContain('mysqldump --defaults-file="$MYSQL_CLIENT_CNF" --no-login-paths');
+    expect(source).toContain('MYSQL_TEST_LOGIN_FILE=/dev/null mysqldump --defaults-file="$MYSQL_CLIENT_CNF"');
     expect(source).not.toContain("--defaults-extra-file");
+    const f = setup();
+    const result = f.run(); // mock help text omits --no-login-paths, like real 8.0.46
+    expect(result.status, result.stderr).toBe(0);
+    expect(readFileSync(f.argsFile, "utf8")).not.toContain("--no-login-paths");
+  });
+
+  it("adds --no-login-paths only when the client advertises it", () => {
+    const f = setup();
+    const result = f.run({ MOCK_HELP_HAS_NLP: "YES" });
+    expect(result.status, result.stderr).toBe(0);
+    expect(readFileSync(f.argsFile, "utf8")).toContain("--no-login-paths");
   });
 
   it("uses PID-scoped temporary files and atomic publication to prevent cross-run clobber", () => {

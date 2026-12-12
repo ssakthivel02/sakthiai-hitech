@@ -83,8 +83,13 @@ trap cleanup EXIT
 
 # One logical InnoDB consistent snapshot spans the four explicitly enumerated
 # databases. Concurrent DDL/non-transactional engines require separate evidence.
-# --defaults-file MUST be first; --no-login-paths suppresses inherited login-path credentials.
-if ! mysqldump --defaults-file="$MYSQL_CLIENT_CNF" --no-login-paths \
+# --defaults-file MUST be first. Login-path isolation must work on every client version:
+# MySQL 8.0.46 rejects --no-login-paths ("unknown option") yet still lets ~/.mylogin.cnf
+# override host/user from --defaults-file, so neutralise the login file via
+# MYSQL_TEST_LOGIN_FILE=/dev/null and add --no-login-paths only where the client supports it.
+login_iso=()
+if mysqldump --help 2>/dev/null | grep -q -- '--no-login-paths'; then login_iso=(--no-login-paths); fi
+if ! MYSQL_TEST_LOGIN_FILE=/dev/null mysqldump --defaults-file="$MYSQL_CLIENT_CNF" ${login_iso[@]+"${login_iso[@]}"} \
     --single-transaction --quick --skip-lock-tables --no-tablespaces \
     --set-gtid-purged=OFF --default-character-set=utf8mb4 --hex-blob \
     --triggers --routines --events \
