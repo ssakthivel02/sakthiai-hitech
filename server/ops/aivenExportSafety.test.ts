@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -26,6 +25,10 @@ function setup() {
   ].join("\n"), { mode: 0o600 });
   chmodSync(cnf, 0o600);
   writeFileSync(recipients, "age1offline-mock-public-recipient\n", { mode: 0o600 });
+  const trust = join(root, "trust.json");
+  const signKey = join(root, "signing-key");
+  writeFileSync(trust, "{}\n", { mode: 0o600 }); // deliberately NOT a valid trust file
+  writeFileSync(signKey, "placeholder\n", { mode: 0o600 });
   const executable = (name: string, lines: string[]) => {
     const path = join(bin, name);
     writeFileSync(path, ["#!/usr/bin/env bash", "set -euo pipefail", ...lines, ""].join("\n"), { mode: 0o700 });
@@ -59,6 +62,8 @@ function setup() {
     MYSQL_CLIENT_CNF: cnf,
     AGE_RECIPIENTS_FILE: recipients,
     CIPHERTEXT_OUTPUT_DIR: output,
+    RECOVERY_TRUST_FILE: trust,
+    SIGNING_KEY_FILE: signKey,
     MOCK_ARGS_FILE: argsFile,
     MOCK_AGE_FAIL: "NO",
     APPROVED_EXPORT_WINDOW: "YES",
@@ -74,7 +79,10 @@ function setup() {
   return { output, cnf, argsFile, run };
 }
 
-describe("shared Aiven export helper — offline mock commands only", () => {
+// SCOPE NOTE: these tests use mock mysqldump/age binaries. They verify ONLY pre-connection refusals and
+// shell control flow. They give NO MySQL-version-compatibility, encryption or signature credit; genuine
+// qualification lives in scripts/recovery/failure-injection.sh (see recoveryQualification.test.ts).
+describe("shared Aiven export helper — offline pre-connection refusals (mocks, control flow only)", () => {
   it("refuses a run without an explicit approval window before reaching mysqldump", () => {
     const f = setup();
     const result = f.run({ APPROVED_EXPORT_WINDOW: "NO" });
@@ -90,34 +98,6 @@ describe("shared Aiven export helper — offline mock commands only", () => {
     const result = f.run();
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain("non-admin");
-    expect(readdirSync(f.output)).toEqual([]);
-  });
-
-  it("sends all four database names through one mock dump pipeline without a plaintext output file", () => {
-    const f = setup();
-    const result = f.run();
-    expect(result.status, result.stderr).toBe(0);
-    const files = readdirSync(f.output);
-    expect(files).toHaveLength(2);
-    const cipherName = files.find((name) => name.endsWith(".age"));
-    expect(cipherName).toBeTruthy();
-    const cipherFile = join(f.output, cipherName!);
-    const ciphertext = readFileSync(cipherFile);
-    expect(ciphertext.toString("utf8", 0, 25)).toContain("MOCK_ONLY_NOT_ENCRYPTION");
-    expect(statSync(cipherFile).mode & 0o777).toBe(0o600);
-    const digest = createHash("sha256").update(ciphertext).digest("hex");
-    expect(readFileSync(cipherFile + ".sha256", "utf8")).toContain(digest);
-    const args = readFileSync(f.argsFile, "utf8");
-    expect(args).toContain("--single-transaction");
-    expect(args).toContain("--databases sakthiai_preview kirthiverse_preview ramaverse_preview defaultdb");
-    expect(files.some((name) => name.includes(".partial"))).toBe(false);
-  });
-
-  it("fails closed and removes partial ciphertext when the mock encryptor fails", () => {
-    const f = setup();
-    const result = f.run({ MOCK_AGE_FAIL: "YES" });
-    expect(result.status).not.toBe(0);
-    expect(result.stderr).toContain("Encrypted export failed");
     expect(readdirSync(f.output)).toEqual([]);
   });
 
@@ -153,21 +133,24 @@ describe("shared Aiven export helper — offline mock commands only", () => {
     }
   });
 
-  it("uses an exclusive option file and isolates login paths on clients without --no-login-paths (8.0.46 behaviour)", () => {
+  it("fails closed BEFORE dumping when the source cannot be independently proven (no trust-file match, no connection)", () => {
+    const f = setup();
+    const result = f.run();
+    expect(result.status).not.toBe(0);
+    expect(existsSync(f.argsFile)).toBe(false); // mock mysqldump was never reached
+    expect(readdirSync(f.output).filter((n) => !n.startsWith(".export-work"))).toEqual([]);
+  });
+
+  it("keeps login-path isolation, safe feature detection and signed-bundle gates in the export script", () => {
     const source = readFileSync(script, "utf8");
     expect(source).toContain('MYSQL_TEST_LOGIN_FILE=/dev/null mysqldump --defaults-file="$MYSQL_CLIENT_CNF"');
     expect(source).not.toContain("--defaults-extra-file");
-    const f = setup();
-    const result = f.run(); // mock help text omits --no-login-paths, like real 8.0.46
-    expect(result.status, result.stderr).toBe(0);
-    expect(readFileSync(f.argsFile, "utf8")).not.toContain("--no-login-paths");
-  });
-
-  it("adds --no-login-paths only when the client advertises it", () => {
-    const f = setup();
-    const result = f.run({ MOCK_HELP_HAS_NLP: "YES" });
-    expect(result.status, result.stderr).toBe(0);
-    expect(readFileSync(f.argsFile, "utf8")).toContain("--no-login-paths");
+    // feature detection must not be a pipeline (pipefail + grep -q SIGPIPE could silently pick the wrong option)
+    expect(source).toContain('help_text="$(mysqldump --help');
+    expect(source).not.toMatch(/mysqldump --help[^\n]*\|\s*grep/);
+    for (const gate of ["check-client-config", "preflight", "build-bundle", "RECOVERY_TRUST_FILE", "SIGNING_KEY_FILE"]) {
+      expect(source).toContain(gate);
+    }
   });
 
   it("uses PID-scoped temporary files and atomic publication to prevent cross-run clobber", () => {
@@ -175,20 +158,5 @@ describe("shared Aiven export helper — offline mock commands only", () => {
     expect(source).toContain('set -o noclobber');
     expect(source).toContain('partial="$file.partial.$$"');
     expect(source).toContain('ln -- "$partial" "$file"');
-  });
-  it("refuses an identical timestamp collision without overwriting the existing encrypted copy", () => {
-    const f = setup();
-    const first = f.run();
-    expect(first.status, first.stderr).toBe(0);
-    const cipherName = readdirSync(f.output).find((name) => name.endsWith(".age"))!;
-    const path = join(f.output, cipherName);
-    const firstBytes = readFileSync(path);
-    const firstDigest = readFileSync(path + ".sha256");
-    const second = f.run(); // fake date returns the same second every run
-    expect(second.status).not.toBe(0);
-    expect(second.stderr).toContain("already exists");
-    expect(readFileSync(path)).toEqual(firstBytes);
-    expect(readFileSync(path + ".sha256")).toEqual(firstDigest);
-    expect(readdirSync(f.output).some((name) => name.includes(".partial"))).toBe(false);
   });
 });

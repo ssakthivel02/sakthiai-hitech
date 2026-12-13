@@ -21,6 +21,8 @@ need() { command -v "$1" >/dev/null 2>&1 || fail "Required operator tool missing
 : "${MYSQL_CLIENT_CNF:?Set MYSQL_CLIENT_CNF to a verified private MySQL client option file}"
 : "${AGE_RECIPIENTS_FILE:?Set AGE_RECIPIENTS_FILE to an independently verified age recipients file}"
 : "${CIPHERTEXT_OUTPUT_DIR:?Set CIPHERTEXT_OUTPUT_DIR to an authorized private off-service output directory}"
+: "${RECOVERY_TRUST_FILE:?Set RECOVERY_TRUST_FILE to the operator-held trust file (endpoint, CA digest, signer, approved inventory)}"
+: "${SIGNING_KEY_FILE:?Set SIGNING_KEY_FILE to the Ed25519 signing key (must differ from every age identity)}"
 
 [[ -f "$MYSQL_CLIENT_CNF" && ! -L "$MYSQL_CLIENT_CNF" ]] || fail 'MySQL client option file must be a regular non-symlink file.'
 [[ -f "$AGE_RECIPIENTS_FILE" && ! -L "$AGE_RECIPIENTS_FILE" ]] || fail 'age recipients file must be a regular non-symlink file.'
@@ -67,29 +69,47 @@ client_host="$(awk -F= 'tolower($1) ~ /^[[:space:]]*host[[:space:]]*$/ { v=$2; g
 [[ -n "$client_user" && "$client_user" != "avnadmin" && "$client_user" != "root" ]] || fail 'Dedicated non-admin export identity required.'
 [[ "$client_host" =~ \.aivencloud\.com$ ]] || fail 'Source must be an approved Aiven DNS host; verify exact service endpoint separately.'
 
-for bin in mysqldump age gzip sha256sum stat date; do need "$bin"; done
-# Make absolutely no plaintext dumps; encrypted bytes only go into the output file.
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+tool="$script_dir/recovery/recovery_tool.py"
+[[ -f "$tool" ]] || fail 'recovery_tool.py missing next to the export script.'
+[[ -f "$RECOVERY_TRUST_FILE" && ! -L "$RECOVERY_TRUST_FILE" && -f "$SIGNING_KEY_FILE" && ! -L "$SIGNING_KEY_FILE" ]] || fail 'Trust/signing files must be regular non-symlink files.'
+for bin in mysqldump mysql age gzip sha256sum stat date python3 ssh-keygen git; do need "$bin"; done
+
+# Provenance: the bundle is bound to the exact script commit; refuse a dirty or non-git tree.
+script_commit="$(git -C "$script_dir" rev-parse HEAD 2>/dev/null)" || fail 'Recovery scripts must run from a git checkout (commit SHA is bound into the signed manifest).'
+[[ -z "$(git -C "$script_dir" status --porcelain -- . 2>/dev/null)" ]] || fail 'Recovery scripts have uncommitted changes; refusing to export with unattributable code.'
+
+# Independent evidence, not env declarations: exact endpoint + CA bytes, TLS session, grants, engines.
+python3 -I "$tool" check-client-config --defaults-file "$MYSQL_CLIENT_CNF" --trust-file "$RECOVERY_TRUST_FILE" || fail 'Client config is not bound to the trusted Aiven endpoint.'
+dbs='sakthiai_preview,kirthiverse_preview,ramaverse_preview,defaultdb'
 mkdir -p -m 700 -- "$CIPHERTEXT_OUTPUT_DIR"
 [[ ! -L "$CIPHERTEXT_OUTPUT_DIR" ]] || fail 'Ciphertext output directory may not be a symlink.'
 [[ "$(stat -c %u "$CIPHERTEXT_OUTPUT_DIR")" == "$(id -u)" ]] || fail 'Output directory must belong to the operator.'
 [[ "$(stat -c %a "$CIPHERTEXT_OUTPUT_DIR")" == 700 ]] || fail 'Output directory must have mode 0700.'
 
+work="$(mktemp -d -p "$CIPHERTEXT_OUTPUT_DIR" .export-work.XXXXXX)"
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 file="$CIPHERTEXT_OUTPUT_DIR/aiven-shared-mysql-4db-$stamp.sql.gz.age"
 partial="$file.partial.$$" # Process-scoped, never delete a different run's partial.
 [[ ! -e "$file" && ! -e "$partial" ]] || fail 'Encrypted output file already exists. Refusing overwrite.'
-cleanup() { rm -f -- "$partial"; }
+cleanup() { rm -f -- "$partial"; [[ -n "${work:-}" ]] && rm -rf -- "${work:?}"; }
 trap cleanup EXIT
 
-# One logical InnoDB consistent snapshot spans the four explicitly enumerated
-# databases. Concurrent DDL/non-transactional engines require separate evidence.
+py() { python3 -I "$tool" "$@"; }
+py preflight --defaults-file "$MYSQL_CLIENT_CNF" --databases "$dbs" --role export --out "$work/preflight.json" || fail 'Preflight failed (TLS/grants/inventory/InnoDB). Nothing exported.'
+py snapshot  --defaults-file "$MYSQL_CLIENT_CNF" --databases "$dbs" --out "$work/fp-pre.json"            || fail 'Pre-export fingerprint failed. Nothing exported.'
+
+# One logical InnoDB consistent snapshot spans the four explicitly enumerated databases.
 # --defaults-file MUST be first. Login-path isolation must work on every client version:
 # MySQL 8.0.46 rejects --no-login-paths ("unknown option") yet still lets ~/.mylogin.cnf
 # override host/user from --defaults-file, so neutralise the login file via
-# MYSQL_TEST_LOGIN_FILE=/dev/null and add --no-login-paths only where the client supports it.
+# MYSQL_TEST_LOGIN_FILE=/dev/null and add --no-login-paths only where the client advertises it.
+# --help is captured to a variable first so a pipe/SIGPIPE can never silently pick the wrong option.
+help_text="$(mysqldump --help 2>/dev/null)" || fail 'mysqldump --help failed; cannot feature-detect options.'
+[[ "$help_text" == *'--single-transaction'* ]] || fail 'mysqldump help output unrecognised; refusing to guess options.'
 login_iso=()
-if mysqldump --help 2>/dev/null | grep -q -- '--no-login-paths'; then login_iso=(--no-login-paths); fi
-if ! MYSQL_TEST_LOGIN_FILE=/dev/null mysqldump --defaults-file="$MYSQL_CLIENT_CNF" ${login_iso[@]+"${login_iso[@]}"} \
+if [[ "$help_text" == *'--no-login-paths'* ]]; then login_iso=(--no-login-paths); fi
+if ! HOME="$work" MYSQL_TEST_LOGIN_FILE=/dev/null mysqldump --defaults-file="$MYSQL_CLIENT_CNF" ${login_iso[@]+"${login_iso[@]}"} \
     --single-transaction --quick --skip-lock-tables --no-tablespaces \
     --set-gtid-purged=OFF --default-character-set=utf8mb4 --hex-blob \
     --triggers --routines --events \
@@ -99,11 +119,23 @@ if ! MYSQL_TEST_LOGIN_FILE=/dev/null mysqldump --defaults-file="$MYSQL_CLIENT_CN
 fi
 [[ -s "$partial" ]] || fail 'Encrypted export empty. No backup accepted.'
 chmod 600 -- "$partial"
+
+py snapshot --defaults-file "$MYSQL_CLIENT_CNF" --databases "$dbs" --out "$work/fp-post.json" || fail 'Post-export fingerprint failed. No backup accepted.'
+py counters --defaults-file "$MYSQL_CLIENT_CNF" --out "$work/counters-post.json" || fail 'Post-export counters failed.'
+
 ln -- "$partial" "$file" || fail 'Could not atomically publish ciphertext; destination already exists.'
 rm -f -- "$partial"
-trap - EXIT
-sha256sum -- "$file" > "$file.sha256"
+obj_args=(); [[ -n "${OBJECT_INVENTORY_FILE:-}" ]] && obj_args=(--object-inventory "$OBJECT_INVENTORY_FILE")
+if ! py build-bundle --trust-file "$RECOVERY_TRUST_FILE" --signing-key "$SIGNING_KEY_FILE" \
+      --pre-fp "$work/fp-pre.json" --post-fp "$work/fp-post.json" --preflight "$work/preflight.json" \
+      --post-counters "$work/counters-post.json" --recipients "$AGE_RECIPIENTS_FILE" --archive "$file" \
+      --out-dir "$CIPHERTEXT_OUTPUT_DIR" --script-dir "$script_dir" --script-commit "$script_commit" \
+      --script-files aiven-export-shared-mysql.sh aiven-restore-guarded.sh recovery/recovery_tool.py ${obj_args[@]+"${obj_args[@]}"}; then
+  rm -f -- "$file"
+  fail 'Signed manifest could not be produced (source changed during export or signing failed). Archive discarded.'
+fi
+trap - EXIT; cleanup
+sha256sum -- "$file" > "$file.sha256"   # convenience only; the SIGNED envelope is the integrity authority
 chmod 600 -- "$file.sha256"
-printf 'Encrypted four-database export created: %s\n' "$file"
-printf 'Encrypted-file SHA-256 manifest: %s\n' "$file.sha256"
-printf 'NOT RESTORE-PROVEN: independently decrypt and restore to an isolated MySQL 8.4 service.\n'
+printf 'Signed encrypted four-database bundle: %s{,.manifest.json.age,.envelope.json,.envelope.json.sig}\n' "${file%.sql.gz.age}"
+printf 'NOT RESTORE-PROVEN: verify the signature from the downloaded bytes and restore with aiven-restore-guarded.sh into an isolated disposable MySQL.\n'
