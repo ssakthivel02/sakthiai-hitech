@@ -39,7 +39,7 @@ jobs:
           set -euo pipefail
           mkdir -p reports/audit
           pnpm audit --prod --json > reports/audit/audit-prod.json || true
-          node -e "const r=require('./reports/audit/audit-prod.json');const v=r.metadata&&r.metadata.vulnerabilities;if(!v){console.error('audit report unreadable');process.exit(1)}console.log('production advisories',JSON.stringify(v));if(v.critical||v.high){console.error('critical/high production advisories present');process.exit(1)}"
+          node -e "const r=require('./reports/audit/audit-prod.json');const v=r.metadata&&r.metadata.vulnerabilities;if(!v||!['critical','high','moderate','low','info'].every(k=>Number.isSafeInteger(v[k])&&v[k]>=0)){console.error('audit report unreadable or incomplete');process.exit(1)}console.log('production advisories',JSON.stringify(v));if(v.critical||v.high){console.error('critical/high production advisories present');process.exit(1)}"
 
       - name: Governed intelligence integrity
         run: pnpm intelligence:check
