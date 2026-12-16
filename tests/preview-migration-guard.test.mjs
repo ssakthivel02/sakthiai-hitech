@@ -58,6 +58,20 @@ describe("preview migration guard: journal matches the Drizzle migrator format",
     expect(checkJournal(rows, journal).join()).toMatch(/#3 \(0002_semantic_rag_provenance\) hash .* does not match/);
   });
 
+  it("rejects a divergent migration at slot 0021 even when its timestamp matches", () => {
+    const slot = journal.findIndex(e => e.tag === "0021_creator_provider_job_uniqueness");
+    expect(slot).toBe(21);
+    const rows = applied(slot + 1);
+    // Sentinel and Creator independently claimed the same journal timestamp.
+    // Matching timestamps must never make a different SQL hash acceptable.
+    rows[slot] = { ...rows[slot], hash: "0".repeat(64) };
+    expect(rows[slot].created_at).toBe(journal[slot].when);
+    expect(checkJournal(rows, journal)).toEqual([
+      expect.stringMatching(/#22 \(0021_creator_provider_job_uniqueness\) hash .* does not match/),
+    ]);
+    expect(checkJournal(applied(slot + 1), journal)).toEqual([]);
+  });
+
   it("rejects unexpected journal state: wrong timestamp, out-of-order rows and more rows than the journal", () => {
     const shifted = applied(5); shifted[1] = { ...shifted[1], created_at: shifted[1].created_at + 1 };
     expect(checkJournal(shifted, journal).join()).toMatch(/#2 has created_at/);
