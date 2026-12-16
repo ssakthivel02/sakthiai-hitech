@@ -91,6 +91,27 @@ describe("shared Aiven export helper — offline pre-connection refusals (mocks,
     expect(readdirSync(f.output)).toEqual([]);
   });
 
+  it("refuses each missing or incorrect recovery authorization before dumping", () => {
+    const cases = [
+      ["SECURE_SOURCE_NETWORK_VERIFIED", "NO", "Restricted source network"],
+      ["READ_ONLY_USER_VERIFIED", "NO", "least-privilege export user"],
+      ["SOURCE_WRITES_QUIESCED", "NO", "not confirmed quiesced"],
+      ["CONFIRM_SOURCE_PROJECT", "wrong-project", "Unexpected Aiven source project"],
+      ["CONFIRM_SOURCE_SERVICE", "wrong-service", "Unexpected Aiven source service"],
+      ["CONFIRM_DATABASE_SET", "defaultdb", "Database inventory/scope"],
+    ] as const;
+    for (const [key, value, message] of cases) {
+      const f = setup();
+      for (const invalid of ["", value]) {
+        const result = f.run({ [key]: invalid });
+        expect(result.status).toBe(1);
+        expect(result.stderr).toContain(message);
+        expect(existsSync(f.argsFile)).toBe(false);
+        expect(readdirSync(f.output)).toEqual([]);
+      }
+    }
+  });
+
   it("refuses Aiven's administrator account even when all manual flags are set", () => {
     const f = setup();
     const data = readFileSync(f.cnf, "utf8").replace("user=backup_reader", "user=avnadmin");
