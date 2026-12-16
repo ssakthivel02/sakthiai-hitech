@@ -221,6 +221,25 @@ out2="$(restore "$GOOD")"; rc2=$?
   || record "F24 interrupted restore" FAIL "state=$st n=$n rc2=$rc2 $out2"
 reset_dst; out3="$(restore "$GOOD")"; rc3=$?
 [[ $rc3 -eq 0 && "$(result_state)" == "VERIFIED True" ]] && record "F24b restart after operator resets disposable target" PASS "state=$(result_state)" || record "F24b restart" FAIL "$out3"
+# Verify certificate provenance against the independently hashed input archive.
+if python3 -I - "${RRD:-$Q/rr}/restore-result.json" "$GOOD" "$DUUID" <<'PY'
+import hashlib, json, sys, uuid
+with open(sys.argv[1]) as f:
+    cert = json.load(f)
+digest = hashlib.sha256()
+with open(sys.argv[2], "rb") as f:
+    for chunk in iter(lambda: f.read(1024 * 1024), b""):
+        digest.update(chunk)
+assert cert["state"] == "VERIFIED" and cert["recoverable"] is True
+assert uuid.UUID(cert["attempt_id"]).version == 4
+assert cert["archive_sha256"] == digest.hexdigest()
+assert cert["expected_target_uuid"] == sys.argv[3]
+PY
+then
+  record "F24c restore certificate provenance" PASS "attempt UUID, archive digest and expected target match"
+else
+  record "F24c restore certificate provenance" FAIL "certificate fields missing or mismatched"
+fi
 left="$(ls "$Q/tmp" | grep -c '^recovery-restore\.' || true)"
 [[ "$left" -le 1 ]] && record "F25 protected temp dirs removed on success/failure" PASS "leftover_dirs(after SIGKILL case only)=$left" || record "F25 temp cleanup" FAIL "left=$left"
 
