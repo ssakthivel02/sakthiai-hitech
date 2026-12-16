@@ -86,6 +86,18 @@ nlp=()
 help_text="$(mysql --help 2>/dev/null)" || fail 'mysql --help failed.'
 [[ "$help_text" == *'--no-login-paths'* ]] && nlp=(--no-login-paths)
 
+# Snapshot the encrypted archive and sidecars into operator-private storage.
+# Verification and decryption must consume the same private archive.
+bundle_dir="$work/bundle"
+mkdir -m 700 -- "$bundle_dir"
+private_archive="$bundle_dir/$(basename -- "$archive")"
+for suffix in '' .envelope.json .sig .manifest.json.age; do
+  [[ -f "$archive$suffix" && ! -L "$archive$suffix" ]] || fail 'Bundle member missing or unsafe.'
+  cp -- "$archive$suffix" "$private_archive$suffix" || fail 'Could not stage private bundle.'
+  chmod 400 -- "$private_archive$suffix"
+done
+archive="$private_archive"
+
 # 2-4: signature FIRST (before any decrypt/SQL), then ciphertext binding, then manifest bindings.
 py verify-bundle --trust-file "$RECOVERY_TRUST_FILE" --bundle-prefix "$archive" --archive "$archive" \
    --age-identity "$AGE_IDENTITY_FILE" --workdir "$work" || fail 'Bundle verification failed (signature/binding). No SQL executed.'
