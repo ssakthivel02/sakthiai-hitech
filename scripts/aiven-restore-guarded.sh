@@ -51,10 +51,12 @@ flock -n 9 || fail 'Another restore attempt holds this result directory lock.'
 result="$RESTORE_RESULT_DIR/restore-result.json"
 write_result() { # state recoverable detail
   local tmp; tmp="$(mktemp -p "$RESTORE_RESULT_DIR" .result.XXXXXX)"
-  printf '{"state":"%s","recoverable":%s,"detail":"%s","utc":"%s"}\n' "$1" "$2" "$3" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >| "$tmp"
+  python3 -I -c 'import json,sys; print(json.dumps(dict(state=sys.argv[1], recoverable=sys.argv[2]=="true", detail=sys.argv[3], utc=sys.argv[4], attempt_id=sys.argv[5], expected_target_uuid=sys.argv[6])))' \
+    "$1" "$2" "$3" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$attempt_id" "$EXPECTED_TARGET_SERVER_UUID" >| "$tmp"
   mv -f -- "$tmp" "$result"
 }
 # A previous run that died mid-way leaves IN_PROGRESS/FAILED: it can never be read as recoverable.
+attempt_id="$(python3 -I -c 'import uuid; print(uuid.uuid4())')"
 write_result IN_PROGRESS false 'restore started'
 
 # Protected temp storage: private dir, never world-readable, always removed.
