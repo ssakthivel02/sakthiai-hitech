@@ -51,8 +51,8 @@ flock -n 9 || fail 'Another restore attempt holds this result directory lock.'
 result="$RESTORE_RESULT_DIR/restore-result.json"
 write_result() { # state recoverable detail
   local tmp; tmp="$(mktemp -p "$RESTORE_RESULT_DIR" .result.XXXXXX)"
-  python3 -I -c 'import json,sys; print(json.dumps(dict(state=sys.argv[1], recoverable=sys.argv[2]=="true", detail=sys.argv[3], utc=sys.argv[4], attempt_id=sys.argv[5], expected_target_uuid=sys.argv[6])))' \
-    "$1" "$2" "$3" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$attempt_id" "$EXPECTED_TARGET_SERVER_UUID" >| "$tmp"
+  python3 -I -c 'import json,sys; print(json.dumps(dict(state=sys.argv[1], recoverable=sys.argv[2]=="true", detail=sys.argv[3], utc=sys.argv[4], attempt_id=sys.argv[5], expected_target_uuid=sys.argv[6], archive_sha256=sys.argv[7] or None)))' \
+    "$1" "$2" "$3" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$attempt_id" "$EXPECTED_TARGET_SERVER_UUID" "${archive_sha256:-}" >| "$tmp"
   mv -f -- "$tmp" "$result"
 }
 # A previous run that died mid-way leaves IN_PROGRESS/FAILED: it can never be read as recoverable.
@@ -101,6 +101,10 @@ archive="$private_archive"
 # 2-4: signature FIRST (before any decrypt/SQL), then ciphertext binding, then manifest bindings.
 py verify-bundle --trust-file "$RECOVERY_TRUST_FILE" --bundle-prefix "$archive" --archive "$archive" \
    --age-identity "$AGE_IDENTITY_FILE" --workdir "$work" || fail 'Bundle verification failed (signature/binding). No SQL executed.'
+
+archive_sha256="$(sha256sum -- "$archive")"
+archive_sha256="${archive_sha256%% *}"
+[[ "$archive_sha256" =~ ^[0-9a-f]{64}$ ]] || fail 'Invalid verified archive digest.'
 
 src_uuid="$(python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1]))["source_server_uuid"])' "$work/source-facts.json")"
 src_series="$(python3 -I -c 'import json,sys;print(json.dumps(json.load(open(sys.argv[1]))["source_series"]))' "$work/source-facts.json")"
