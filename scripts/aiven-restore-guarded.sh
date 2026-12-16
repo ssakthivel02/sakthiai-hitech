@@ -39,6 +39,15 @@ py() { python3 -I "$tool" "$@"; }
 
 mkdir -p -m 700 -- "$RESTORE_RESULT_DIR"
 [[ ! -L "$RESTORE_RESULT_DIR" && "$(stat -c %a "$RESTORE_RESULT_DIR")" == 700 ]] || fail 'Result dir must be a private 0700 directory.'
+# Serialize result publication and restoration for this result directory.
+# The descriptor remains open until process exit, including failure cleanup.
+# Never unlink the lock file: another process could otherwise lock a new inode.
+[[ "$(stat -c %u "$RESTORE_RESULT_DIR")" == "$(id -u)" ]] || fail 'Result directory must belong to the operator.'
+need flock
+lock="$RESTORE_RESULT_DIR/.restore.lock"
+[[ ! -L "$lock" && ( ! -e "$lock" || -f "$lock" ) ]] || fail 'Unsafe restore lock file.'
+exec 9>> "$lock"
+flock -n 9 || fail 'Another restore attempt holds this result directory lock.'
 result="$RESTORE_RESULT_DIR/restore-result.json"
 write_result() { # state recoverable detail
   local tmp; tmp="$(mktemp -p "$RESTORE_RESULT_DIR" .result.XXXXXX)"
