@@ -202,6 +202,32 @@ describe.skipIf(skipMysqlSuite())("16:9 master review authorization (real SQL)",
     });
   });
 
+  it("keeps rejection authoritative during concurrent Tamil PASS and visual REJECT", async () => {
+    const assetId = await freshMaster("parallel-cross-review-reject");
+    const base = { workspaceId: 7, creatorProjectId: ids.project, assetId };
+    await caller(501).creator.review.quality({
+      ...base, reviewerType: "HUMAN", sourcePromptOrStoryboard: "synthetic concurrency fixture",
+      dimensionScores: dims, criticalDefects: [],
+    });
+    const [tamil, visual] = await Promise.allSettled([
+      caller(501).creator.review.humanTamil({ ...base, decision: "PASS", notes: "Test-only Tamil PASS" }),
+      caller(501).creator.review.humanVisual({ ...base, decision: "REJECT", notes: "Test-only visual REJECT" }),
+    ]);
+    expect(visual.status).toBe("fulfilled");
+    if (visual.status === "fulfilled") expect(visual.value.decision).toBe("REJECT");
+    if (tamil.status === "rejected") {
+      expect(tamil.reason).toMatchObject({ message: "CREATOR_HUMAN_REVIEW_ASSET_ALREADY_FINAL" });
+    }
+    const before = await counts(assetId);
+    expect(before).toEqual({
+      reviews: tamil.status === "fulfilled" ? 3 : 2,
+      reviewDecision: "REJECTED",
+    });
+    await expect(caller(501).creator.review.finalizeMaster(base))
+      .rejects.toMatchObject({ message: "CREATOR_FINAL_MASTER_REJECTED" });
+    expect(await counts(assetId)).toEqual(before);
+  });
+
   it("permits exactly one concurrent final-master promotion after all human approvals", async () => {
     const assetId = await freshMaster("parallel-final");
     const base = { workspaceId: 7, creatorProjectId: ids.project, assetId };
