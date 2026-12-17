@@ -10,6 +10,39 @@ permissions:
   contents: read
 
 jobs:
+  dependency-candidate:
+    if: github.event_name == 'pull_request' && github.event.pull_request.number == 48
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Generate candidate without changing the release gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          corepack enable
+          corepack prepare pnpm@10.4.1 --activate
+          node -e 'const fs=require("fs");const p=JSON.parse(fs.readFileSync("package.json","utf8"));p.pnpm??={};p.pnpm.overrides??={};p.pnpm.overrides["mermaid>dompurify"]="3.5.0";fs.writeFileSync("package.json",JSON.stringify(p,null,2)+"\n")'
+          pnpm install --lockfile-only --ignore-scripts
+          pnpm install --frozen-lockfile --ignore-scripts
+          mkdir -p candidate
+          pnpm audit --prod --json > candidate/audit.json || true
+          node -e 'const v=require("./candidate/audit.json").metadata?.vulnerabilities;if(!v||!["critical","high","moderate","low","info"].every(k=>Number.isSafeInteger(v[k])&&v[k]>=0)||v.high||v.critical)process.exit(1)'
+          cp package.json pnpm-lock.yaml candidate/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dependency-candidate-pr48
+          path: candidate/
+          if-no-files-found: error
+          retention-days: 3
+
   validate:
     runs-on: ubuntu-latest
     timeout-minutes: 20
