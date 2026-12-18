@@ -17,7 +17,7 @@ fail() { printf 'RESTORE_FAIL: %s\n' "$*" >&2; exit 1; }
 need() { command -v "$1" >/dev/null 2>&1 || fail "Required tool missing: $1"; }
 
 [[ "${RESTORE_AUTHORIZED:-}" == 'YES-RESTORE-INTO-DISPOSABLE-TARGET' ]] || fail 'Explicit restore authorisation not given.'
-: "${RECOVERY_TRUST_FILE:?}" "${BUNDLE_ARCHIVE:?path of the downloaded <name>.sql.gz.age (sidecars .envelope.json/.sig/.manifest.json.age beside it)}" \
+: "${RECOVERY_TRUST_FILE:?}" "${BUNDLE_ARCHIVE:?path of the downloaded <name>.sql.gz.age (sidecars .envelope.json/.envelope.json.sig/.manifest.json.age beside it)}" \
   "${AGE_IDENTITY_FILE:?}" "${RESTORE_TARGET_CNF:?}" "${EXPECTED_TARGET_SERVER_UUID:?independently obtained target @@server_uuid}" \
   "${RESTORE_RESULT_DIR:?}"
 [[ "${TARGET_EGRESS_BLOCKED:-}" == 'YES' ]] || fail 'Operator must attest the disposable target has no outbound network (attestation only; static scan also applies).'
@@ -57,6 +57,7 @@ write_result() { # state recoverable detail
 }
 # A previous run that died mid-way leaves IN_PROGRESS/FAILED: it can never be read as recoverable.
 attempt_id="$(python3 -I -c 'import uuid; print(uuid.uuid4())')"
+archive_sha256=''
 write_result IN_PROGRESS false 'restore started'
 
 # Protected temp storage: private dir, never world-readable, always removed.
@@ -91,7 +92,7 @@ help_text="$(mysql --help 2>/dev/null)" || fail 'mysql --help failed.'
 bundle_dir="$work/bundle"
 mkdir -m 700 -- "$bundle_dir"
 private_archive="$bundle_dir/$(basename -- "$archive")"
-for suffix in '' .envelope.json .sig .manifest.json.age; do
+for suffix in '' .envelope.json .envelope.json.sig .manifest.json.age; do
   [[ -f "$archive$suffix" && ! -L "$archive$suffix" ]] || fail 'Bundle member missing or unsafe.'
   cp -- "$archive$suffix" "$private_archive$suffix" || fail 'Could not stage private bundle.'
   chmod 400 -- "$private_archive$suffix"
