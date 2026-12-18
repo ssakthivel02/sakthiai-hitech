@@ -137,5 +137,5 @@ fi
 trap - EXIT; cleanup
 sha256sum -- "$file" > "$file.sha256"   # convenience only; the SIGNED envelope is the integrity authority
 chmod 600 -- "$file.sha256"
-printf 'Signed encrypted four-database bundle: %s{,.manifest.json.age,.envelope.json,.envelope.json.sig}\n' "${file%.sql.gz.age}"
+printf 'Signed encrypted four-database bundle: %s{,.manifest.json.age,.envelope.json,.envelope.json.sig}\n' "$file"
 printf 'NOT RESTORE-PROVEN: verify the signature from the downloaded bytes and restore with aiven-restore-guarded.sh into an isolated disposable MySQL.\n'
