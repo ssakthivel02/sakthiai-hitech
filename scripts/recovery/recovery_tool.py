@@ -618,10 +618,13 @@ def do_verify_bundle(a):
 DANGEROUS = re.compile(
     r"^\s*(GRANT\b|REVOKE\b|CREATE\s+USER\b|ALTER\s+USER\b|DROP\s+USER\b|SET\s+PASSWORD\b|INSTALL\b|UNINSTALL\b|"
     r"CREATE\s+SERVER\b|ALTER\s+SERVER\b|DROP\s+SERVER\b|CREATE\s+(OR\s+REPLACE\s+)?(AGGREGATE\s+)?FUNCTION\b.*\bSONAME\b|"
-    r"LOAD\s+(DATA|XML)\b|SYSTEM\b|SOURCE\b|\\\\[!.]|DROP\s+(DATABASE|SCHEMA)\b|SET\s+(GLOBAL|PERSIST|PERSIST_ONLY)\b|"
+    r"LOAD\s+(DATA|XML)\b|SYSTEM\b|SOURCE\b|DROP\s+(DATABASE|SCHEMA)\b|SET\s+(GLOBAL|PERSIST|PERSIST_ONLY)\b|"
     r"SHUTDOWN\b|KILL\b|CHANGE\s+(REPLICATION|MASTER)\b|START\s+(REPLICA|SLAVE|GROUP_REPLICATION)\b|CREATE\s+TABLESPACE\b|"
     r"CREATE\s+RESOURCE\s+GROUP\b|ALTER\s+INSTANCE\b|RESET\b|PURGE\b|FLUSH\b|CALL\b|DO\b|HANDLER\b|PREPARE\b|EXECUTE\b|"
     r"USE\s+`?(mysql|sys|information_schema|performance_schema)\b|INTO\s+(OUTFILE|DUMPFILE)\b)", re.I)
+UNSAFE_SQL = re.compile(r"\\[a-zA-Z!.]|\bINTO\s+(OUTFILE|DUMPFILE)\b|@@\s*global\b", re.I)
+QUOTED_SQL = re.compile(r"""'(?:[^'\\]|\\.|'')*'|"(?:[^"\\]|\\.|"")*"|\x60(?:[^\x60]|\x60\x60)*\x60""")
+
 FEDERATED = re.compile(r"ENGINE\s*=\s*(FEDERATED|MYISAM|MEMORY|BLACKHOLE|CSV|ARCHIVE|NDB\w*)\b|\bCONNECTION\s*=", re.I)
 CREATE_DB = re.compile(r"^\s*(?:/\*!\d+\s+)?CREATE\s+DATABASE\b(?:\s+/\*!\d+\s+IF\s+NOT\s+EXISTS\*/|\s+IF\s+NOT\s+EXISTS)?\s*`((?:[^`]|``)+)`", re.I)
 USE_DB = re.compile(r"^\s*USE\s+`((?:[^`]|``)+)`\s*;", re.I)
@@ -666,6 +669,8 @@ def do_scan_sql(path, expected):
             segs, closed = split_outside_quotes(ln.rstrip("\n"))
             if not closed and ln.startswith("INSERT INTO "):
                 fail("unterminated string in data statement at line %d" % n)
+            if not ln.lstrip().startswith("-- ") and UNSAFE_SQL.search(QUOTED_SQL.sub("''", ln)):
+                fail("unsafe client command or file/global SQL at line %d" % n)
             is_insert = ln.startswith("INSERT INTO ") or ln.startswith("REPLACE INTO ")
             if is_insert:
                 body = segs[0]

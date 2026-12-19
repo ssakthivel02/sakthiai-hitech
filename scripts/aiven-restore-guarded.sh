@@ -130,7 +130,7 @@ py scan-sql --sql "$work/dump.sql" --databases "$dbs" || fail 'Static SQL scan r
 # 9: import from the verified file. mysql aborts on the first error (no --force).
 import_started=1
 HOME="$work" MYSQL_TEST_LOGIN_FILE=/dev/null mysql --defaults-file="$RESTORE_TARGET_CNF" ${nlp[@]+"${nlp[@]}"} \
-  --default-character-set=utf8mb4 --init-command='SET SESSION foreign_key_checks=1, SESSION sql_mode=DEFAULT' \
+  --binary-mode --local-infile=0 --default-character-set=utf8mb4 --init-command='SET SESSION foreign_key_checks=1, SESSION sql_mode=DEFAULT' \
   < "$work/dump.sql" || fail 'SQL import failed; aborted at first error.'
 rm -f -- "$work/dump.sql"
 

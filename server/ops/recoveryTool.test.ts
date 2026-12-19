@@ -38,6 +38,12 @@ describe("restore SQL scanner (pure, no database)", () => {
     expect(r.stderr).toContain("dump trailer missing");
   });
   it.each([
+    ["mysql shell command", "\\! touch X"],
+    ["mysql source command", "\\. f"],
+    ["mysql short command", "\\q"],
+    ["SELECT OUTFILE", "SELECT 1 INTO OUTFILE '/tmp/x';"],
+    ["SELECT DUMPFILE", "SELECT 1 INTO DUMPFILE '/tmp/x';"],
+    ["global assignment", "SET @@global.event_scheduler=ON;"],
     ["GRANT", "GRANT ALL ON *.* TO 'x'@'%';"],
     ["DROP DATABASE", "DROP DATABASE mysql;"],
     ["CREATE USER", "CREATE USER 'x'@'%' IDENTIFIED BY 'y';"],
