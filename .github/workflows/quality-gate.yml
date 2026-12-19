@@ -39,7 +39,7 @@ jobs:
           set -euo pipefail
           mkdir -p reports/audit
           pnpm audit --prod --json > reports/audit/audit-prod.json || true
-          node -e "const r=require('./reports/audit/audit-prod.json');const v=r.metadata&&r.metadata.vulnerabilities;if(!v){console.error('audit report unreadable');process.exit(1)}console.log('production advisories',JSON.stringify(v));if(v.critical||v.high){console.error('critical/high production advisories present');process.exit(1)}"
+          node -e "const r=require('./reports/audit/audit-prod.json');const v=r.metadata&&r.metadata.vulnerabilities;if(!v||!['critical','high','moderate','low','info'].every(k=>Number.isSafeInteger(v[k])&&v[k]>=0)){console.error('audit report unreadable or incomplete');process.exit(1)}console.log('production advisories',JSON.stringify(v));if(v.critical||v.high){console.error('critical/high production advisories present');process.exit(1)}"
 
       - name: Governed intelligence integrity
         run: pnpm intelligence:check
@@ -119,6 +119,12 @@ jobs:
 
       - name: Typecheck
         run: pnpm check
+
+      - name: Install recovery test dependency (age)
+        run: |
+          sudo apt-get update -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o APT::Update::Error-Mode=any
+          sudo apt-get install -y --no-install-recommends age
+          age --version
 
       - name: Tests
         run: pnpm test --reporter=default --reporter=json --outputFile=reports/unit/vitest-report.json
@@ -291,7 +297,8 @@ jobs:
     # Browser-level production-shaped qualification: the real BUILT server + client against a disposable MySQL 8 service
     # container, with in-process fakes for OIDC, the local LLM, an "external" LLM (must never be contacted), S3 and clamd.
     # No paid API, hosted database or deployment is ever contacted.
-    runs-on: ubuntu-latest
+    # Playwright 1.56.0 cannot install Chromium on ubuntu26.04; pin a supported image.
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     services:
       mysql:
