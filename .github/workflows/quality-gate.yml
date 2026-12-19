@@ -10,6 +10,38 @@ permissions:
   contents: read
 
 jobs:
+  dependency-patch-candidate:
+    if: github.event_name == 'pull_request' && github.event.pull_request.number == 63
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Generate bounded patch candidate
+        run: |
+          set -euo pipefail
+          corepack enable
+          corepack prepare pnpm@10.4.1 --activate
+          node -e "const fs=require('fs');const p=require('./package.json');Object.assign(p.pnpm.overrides,{'qs':'6.16.1','mdast-util-to-hast':'13.2.1'});fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\\n')"
+          pnpm install --lockfile-only --ignore-scripts
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm audit --prod --json > candidate-audit.json || true
+          node -e "const v=require('./candidate-audit.json').metadata?.vulnerabilities;if(!v||!['critical','high','moderate','low','info'].every(k=>Number.isSafeInteger(v[k])&&v[k]>=0)||v.critical||v.high||v.moderate+v.low>=13)process.exit(1)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dependency-patch-candidate
+          path: |
+            package.json
+            pnpm-lock.yaml
+            candidate-audit.json
+          if-no-files-found: error
+
   validate:
     runs-on: ubuntu-latest
     timeout-minutes: 20
